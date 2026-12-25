@@ -1,0 +1,372 @@
+// Lector: mostra la pàgina, gestiona zoom, gestos, dibuix i les anotacions pendents del cap.
+import * as pdfjs from '../vendor/pdf.min.js';
+import * as store from './store.js';
+import { $, S, el, uid, toast, fail } from './ui.js';
+import { T, mm, color, choose, refresh } from './tools.js';
+import { Q, draw, hits, simplify } from './geometry.js';
+
+pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
+export const openPdf = (buf) => pdfjs.getDocument({ data: buf.slice(0), isEvalSupported: false }).promise;
+
+const stage = $('stage'), sheet = $('sheet');
+const ink = $('ink'), pend = $('pend'), live = $('live'), detail = $('detail');
+const MAXZ = 16;
+const V = { W: 1, H: 1, s: 1, x: 0, y: 0, mm: 210, n: 0 }; // W,H: pàgina ajustada a la pantalla (px); s: zoom; mm: amplada real
+let pins = {}, cache = new Map(), base = null, turn = 0, detailTask = null, detailT;
+const hist = { u: [], r: [] };
+
+export const layer = () => S.ses.leader && !S.private ? 'shared' : 'mine';
+const local = (name, a) => name === 'shared' ? S.ses.toLocal(a.page) : a.page;
+const byTime = (a, b) => a.t - b.t;
+const mine = () => [...S.ses.personal.values()].filter((a) => a.page === S.page).sort(byTime);
+const capSolid = () => S.ses.leader ? [...S.ses.shared.values()].filter((a) => local('shared', a) === S.page).sort(byTime) : [];
+const waiting = () => S.show.shared ? S.ses.pending().filter((a) => local('shared', a) === S.page).sort(byTime) : [];
+
+/* ---------- Pàgina i zoom ---------- */
+export async function openReader() {
+  cache = new Map(); V.n = 0; hist.u = []; hist.r = []; act = nav = grab = tri = before = null; touches.clear();
+  pins = (await store.get('pins:' + S.score.hash)) || {};
+  await show();
+  stage.focus({ preventScroll: true });
+}
+function cached(n, page, W) {
+  const key = n + ':' + Math.round(W);
+  if (!cache.has(key)) {
+    const v = page.getViewport({ scale: W / page.getViewport({ scale: 1 }).width * Math.min(devicePixelRatio || 1, 2) });
+    const c = el('canvas', { width: Math.round(v.width), height: Math.round(v.height) });
+    const p = page.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: v }).promise.then(() => c);
+    p.catch(() => cache.delete(key)); cache.set(key, p);
+    for (const k of cache.keys()) { if (cache.size <= 3) break; if (k !== key) cache.delete(k); }
+  }
+  return cache.get(key);
+}
+const fit = (page) => { const v = page.getViewport({ scale: 1 }), k = Math.min(stage.clientWidth / v.width, stage.clientHeight / v.height); return { W: v.width * k, H: v.height * k, mm: v.width * 25.4 / 72 }; };
+// Mentre hi ha un gest viu, la pàgina no es mou. Si el sistema s'ha quedat el gest i no n'avisa, no s'espera per sempre.
+let seen = 0; const idle = async () => { while ((act || nav || tri) && performance.now() - seen < (act ? 4000 : 1200)) await new Promise((r) => setTimeout(r, 30)); };
+export async function show(keep, target) {
+  const id = ++turn, doc = S.pdf, n = S.page = Math.max(1, Math.min(doc.numPages, S.page)), gone = () => id !== turn || doc !== S.pdf || !S.ses;
+  $('pageNo').textContent = n + '/' + doc.numPages;
+  const page = await doc.getPage(n); if (keep) await idle(); if (gone()) return;
+  const f = fit(page), same = V.n === n && base;
+  const put = () => { const to = target !== undefined ? target : same && keep ? V.s > 1.03 ? view() : null : pins[n] || null; Object.assign(V, f, { n, page }); look(to); }; // una pàgina sencera continua sencera encara que canviï l'espai
+  if (same) put(); // la mateixa pàgina s'ajusta a l'instant amb el dibuix que ja hi ha, i el nítid arriba després
+  const c = await cached(n, page, f.W); if (gone()) return;
+  if (base !== c) { base = c; sheet.replaceChildren(c); }
+  if (!same) put();
+  chips();
+  for (const m of [n + 1, n - 1]) if (m >= 1 && m <= doc.numPages) doc.getPage(m).then((p) => doc === S.pdf && cached(m, p, fit(p).W)).catch(() => {});
+  $('prevPg').disabled = n <= 1; $('nextPg').disabled = n >= S.pdf.numPages;
+  if (S.score.page !== n) S.onPage?.(n);
+}
+// Una vista es descriu sense píxels, perquè serveixi en qualsevol pantalla: centre (u,v) i amplada de pàgina / amplada de pantalla.
+const view = () => ({ u: (stage.clientWidth / 2 - V.x) / (V.W * V.s), v: (stage.clientHeight / 2 - V.y) / (V.H * V.s), z: V.W * V.s / stage.clientWidth });
+function look(p) {
+  V.s = p ? Math.max(1, Math.min(MAXZ, p.z * stage.clientWidth / V.W)) : 1;
+  if (p) { V.x = stage.clientWidth / 2 - p.u * V.W * V.s; V.y = stage.clientHeight / 2 - p.v * V.H * V.s; }
+  place(); settle(0);
+}
+function place() {
+  const w = stage.clientWidth, h = stage.clientHeight, sw = V.W * V.s, sh = V.H * V.s;
+  V.x = sw <= w ? (w - sw) / 2 : Math.min(0, Math.max(w - sw, V.x));
+  V.y = sh <= h ? (h - sh) / 2 : Math.min(0, Math.max(h - sh, V.y));
+  sheet.style.width = V.W + 'px'; sheet.style.height = V.H + 'px';
+  sheet.style.transform = `translate(${V.x}px,${V.y}px) scale(${V.s})`;
+  detail.hidden = true; pinned(); paint();
+}
+// En aturar-se, es torna a dibuixar només el tros visible a màxima nitidesa.
+function settle(ms = 90) {
+  clearTimeout(detailT); detailTask?.cancel(); detailTask = null;
+  if (V.s < 1.05) return;
+  detailT = setTimeout(async () => {
+    const id = turn, d = Math.min(devicePixelRatio || 1, 2), w = stage.clientWidth, h = stage.clientHeight, key = [V.s, V.x, V.y].join();
+    const c = el('canvas', { width: Math.round(w * d), height: Math.round(h * d) });
+    const vp = V.page.getViewport({ scale: V.W * V.s * d / V.page.getViewport({ scale: 1 }).width, offsetX: V.x * d, offsetY: V.y * d });
+    const task = detailTask = V.page.render({ canvasContext: c.getContext('2d'), viewport: vp, background: 'rgba(0,0,0,0)' });
+    try { await task.promise; } catch { return; }
+    if (id !== turn || key !== [V.s, V.x, V.y].join()) return;
+    detail.width = c.width; detail.height = c.height; const g = detail.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(V.x * d, V.y * d, V.W * V.s * d, V.H * V.s * d); g.drawImage(c, 0, 0); detail.hidden = false;
+  }, ms);
+}
+const near = (p) => { const q = view(); return Math.abs(p.z / q.z - 1) < .02 && Math.abs(p.u - q.u) < .02 && Math.abs(p.v - q.v) < .02; };
+function pinned() {
+  const p = pins[S.page]; $('pin').setAttribute('aria-pressed', !!p);
+  $('pin').disabled = !p && V.s < 1.03;
+  $('pin').title = p ? 'Deixa de fixar el zoom d\'aquesta pàgina' : 'Fixa el zoom d\'aquesta pàgina';
+}
+$('pin').onclick = () => {
+  if (pins[S.page] && near(pins[S.page])) { delete pins[S.page]; toast('El zoom d\'aquesta pàgina ja no és fix.'); }
+  else if (V.s < 1.03) delete pins[S.page];
+  else { pins[S.page] = view(); toast('Zoom fixat: aquesta pàgina s\'obrirà sempre així.'); }
+  store.set('pins:' + S.score.hash, { ...pins }); pinned();
+};
+// Doble toc amb dos dits: torna al zoom fixat de la pàgina i, si ja hi era, a la pàgina sencera.
+function resetZoom() { const p = pins[S.page]; look(p && !near(p) ? p : null); }
+
+const flash = () => { const b = $('tow'); b.classList.remove('no'); void b.offsetWidth; b.classList.add('no'); };
+export function go(n, auto) {
+  n = Math.max(1, Math.min(S.pdf.numPages, n));
+  if (auto && act) return void setTimeout(() => S.ses && S.tow && go(S.ses.toLocal(S.ses.leaderPage), true), 120); // no talla un traç a mitges
+  if (n !== S.page) {
+    S.news = false;
+    // A remolc, la pàgina la passa un sol músic. Si aquest no hi és, cadascú la pot passar.
+    if (!auto && S.tow && S.ses.driverHere) return flash(); // cap avís: només un senyal a la icona de la cadena
+    S.page = n; cancel(); show().catch((e) => fail(e, 'No s\'ha pogut mostrar la pàgina.'));
+    if (S.ses.driver) S.ses.setPage(S.ses.toRef(n));
+  }
+  chips();
+}
+
+/* ---------- Pintar ---------- */
+function surface(c, max) {
+  const d = Math.min(devicePixelRatio || 1, max), w = Math.round(stage.clientWidth * d), h = Math.round(stage.clientHeight * d);
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h);
+  g.beginPath(); g.setTransform(d, 0, 0, d, V.x * d, V.y * d); return g;
+}
+const stamp = (g, list) => { for (const a of list) draw(g, a, V.W * V.s, V.H * V.s); };
+let frame = 0;
+export function paint() {
+  if (!frame) frame = requestAnimationFrame(() => {
+    frame = 0; if (!S.ses || !V.page) return;
+    const hide = (a) => !act?.gone?.has(a.id) && act?.from?.id !== a.id;
+    const g = surface(ink, 2);
+    g.save(); g.beginPath(); g.rect(0, 0, V.W * V.s, V.H * V.s); g.clip();
+    if (S.show.shared) stamp(g, capSolid().filter(hide));
+    if (S.show.mine) stamp(g, mine().filter(hide));
+    g.restore();
+    const w = waiting(), held = grab?.held ? grab.ids : null;
+    pend.hidden = !w.length;
+    if (w.length) stamp(surface(pend, 1.5), held ? w.filter((a) => !held.has(a.id)) : w);
+    const l = surface(live, 2);
+    if (act?.ann) draw(l, act.ann, V.W * V.s, V.H * V.s);
+    if (held) { l.translate(grab.dx, grab.dy); l.globalAlpha = Math.hypot(grab.dx, grab.dy) > 35 ? .35 : 1; stamp(l, w.filter((a) => held.has(a.id))); }
+  });
+}
+export function chips() {
+  if (!S.ses) return;
+  const out = [], all = S.ses.pending(), here = waiting().length;
+  const chip = (cls, text, run) => out.push(el('button', { className: 'chip ' + cls, textContent: text, onclick: run }));
+  if (here > 1) chip('all', `Accepta-les totes (${here})`, () => decide(waiting(), 'ok'));
+  if (S.show.shared && all.length > here && all.length > 8) chip('whole', `Accepta tota la partitura (${all.length})`, acceptAll);
+  const pages = [...new Set(all.map((a) => S.ses.toLocal(a.page)))].filter((p) => p !== S.page && p <= S.pdf.numPages).sort((a, b) => a - b);
+  if (pages.length && S.show.shared && !S.tow) chip('new', `Marques del cap a la pàgina ${pages.slice(0, 5).join(', ')}${pages.length > 5 ? '…' : ''}`, () => go(pages[0]));
+  // Les opcions no surten soles damunt la partitura: primer cal tocar el comptador de la barra.
+  $('news').hidden = !out.length; $('news').textContent = all.length; $('miniNew').hidden = !all.length || S.ses.leader; if (!out.length) S.news = false;
+  $('news').setAttribute('aria-expanded', !!S.news); $('chips').replaceChildren(...(S.news ? out : []));
+}
+
+/* ---------- Canvis, desfer i refer ---------- */
+function run(op, back) {
+  const [add, del] = back ? [op.del, op.add] : [op.add, op.del];
+  if (op.ids) S.ses.decide(op.ids, back ? op.was : op.now);
+  if (op.send) { // del privat a tothom, o a l'inrevés en desfer
+    const pub = op.send.map((a) => ({ ...a, page: S.ses.toRef(a.page) }));
+    back ? (S.ses.change('shared', [], pub), S.ses.change('mine', op.send, [])) : (S.ses.change('mine', [], op.send), S.ses.change('shared', pub, []));
+  }
+  if (add.length || del.length) S.ses.change(op.layer, add, del);
+  buttons(); paint(); chips();
+}
+export function commit(op) { op = { layer: layer(), add: [], del: [], page: S.page, ...op }; hist.u.push(op); if (hist.u.length > 300) hist.u.shift(); hist.r = []; run(op); }
+export function step(from, to) {
+  const op = hist[from].pop(); if (!op) return;
+  hist[to].push(op); run(op, from === 'u'); if (op.page !== S.page) go(op.page);
+}
+export const undo = () => step('u', 'r'), redo = () => step('r', 'u');
+$('prevPg').onclick = () => go(S.page - 1); $('nextPg').onclick = () => go(S.page + 1);
+export function buttons() { $('undo').disabled = !hist.u.length; $('redo').disabled = !hist.r.length; }
+export const acceptAll = () => decide(S.ses.pending(), 'ok');
+// Envia a tothom, de cop, les anotacions que el cap tenia només per a ell.
+export const ownMarks = () => [...S.ses.personal.values()].filter((a) => !a.src);
+export function sendMine() { const send = ownMarks().sort(byTime); if (send.length) { commit({ send }); toast(send.length === 1 ? '1 anotació enviada a tothom.' : `${send.length} anotacions enviades a tothom.`, 'Desfés', undo); } }
+// Acceptar copia l'anotació a la capa pròpia; descartar només l'amaga en aquest dispositiu.
+const copyOf = (a) => ({ ...a, id: 'c' + a.id.slice(0, 39), src: a.id, page: S.ses.toLocal(a.page) });
+export function takeAll(ses) { const l = ses.pending(); ses.change('mine', l.map(copyOf), []); ses.decide(l.map((a) => a.id), 'ok'); }
+export function decide(list, now) {
+  if (!list.length) return;
+  const add = now === 'ok' ? list.map(copyOf) : [];
+  commit({ layer: 'mine', add, ids: list.map((a) => a.id), was: null, now });
+  if (now === 'no') toast('Anotació descartada.', 'Desfés', undo);
+}
+
+/* ---------- Gestos ---------- */
+const touches = new Map();
+let tri = null, act = null, nav = null, grab = null, penSeen = false, twoTap = 0, group = null;
+const pos = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left - V.x, e.clientY - r.top - V.y]; };
+const at = (e) => { const [x, y] = pos(e); return [x / (V.W * V.s), y / (V.H * V.s)].map((v) => Math.round(Math.max(0, Math.min(1, v)) * Q)); };
+const frac = (v) => v / V.mm;
+const make = (extra) => ({ v: 1, id: uid(), page: layer() === 'shared' ? S.ses.toRef(S.page) : S.page, c: color(), w: frac(mm()), t: Date.now(), ...extra });
+const pick = (list, e, r) => { const [x, y] = pos(e); return list.findLast((a) => hits(a, x, y, r, V.W * V.s, V.H * V.s)); };
+
+stage.addEventListener('touchstart', (e) => { if (!e.target.closest('.chip')) e.preventDefault(); }, { passive: false }); // sense lupa ni zoom del navegador
+for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) stage.addEventListener(t, () => { seen = performance.now(); }, true);
+stage.addEventListener('contextmenu', (e) => e.preventDefault());
+stage.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('.chip') || !base || !S.ses) return;
+  stage.focus({ preventScroll: true });
+  try { stage.setPointerCapture(e.pointerId); } catch { /* punter ja alliberat */ }
+  if (e.pointerType === 'pen') penSeen = true;
+  if (e.isPrimary && e.pointerType === 'touch' && !act?.pen) { touches.clear(); tri = null; } // primer dit: res pendent d'un gest que el sistema hagi tallat
+  touches.set(e.pointerId, [e.clientX, e.clientY]);
+  if (touches.size === 3 && e.pointerType === 'touch' && !act?.pen) { // tres dits: entra i surt d'anotar
+    const n = nav; cancel();
+    if (n?.pinch) { V.s = n.s; V.x = n.x; V.y = n.y; place(); settle(); }
+    tri = { t: n?.ts || e.timeStamp, still: !n || n.still !== false || e.timeStamp - n.ts < 350, from: new Map(touches) }; return;
+  }
+  if (tri) { tri.still = false; return; }
+  if (touches.size === 2 && e.pointerType === 'touch') {
+    if (act?.pen) return;
+    cancel();
+    const [a, b] = [...touches.values()], r = stage.getBoundingClientRect();
+    nav = { pinch: Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])), mx: (a[0] + b[0]) / 2 - r.left, my: (a[1] + b[1]) / 2 - r.top, s: V.s, x: V.x, y: V.y, t: Date.now(), ts: e.timeStamp, still: true };
+    return;
+  }
+  if (touches.size > 1) return;
+  const p = { ts: e.timeStamp, clientX: e.clientX, clientY: e.clientY, pointerId: e.pointerId, pointerType: e.pointerType, rubber: e.button === 5 || !!(e.buttons & 32) }; // rubber: l'extrem de goma del llapis electrònic
+  const target = !p.rubber && T.tool !== 'eraser' && pick(waiting(), e, 22);
+  if (target) {
+    grab = { p, id: e.pointerId, t: e.timeStamp, dx: 0, dy: 0, ids: new Set(S.ses.pending().filter((a) => a.id === target.id || (target.g && a.g === target.g)).map((a) => a.id)) };
+    const mineGrab = grab; setTimeout(() => { if (grab === mineGrab) { grab.held = true; navigator.vibrate?.(12); paint(); } }, 260);
+    return;
+  }
+  start(p);
+});
+function start(p) {
+  if (p.rubber || T.tool && (p.pointerType !== 'touch' || !penSeen)) begin(p);
+  else nav = { x0: p.clientX, y0: p.clientY, x: V.x, y: V.y, t: Date.now(), ts: p.ts, id: p.pointerId };
+}
+stage.addEventListener('pointermove', (e) => {
+  if (!touches.has(e.pointerId)) return;
+  touches.set(e.pointerId, [e.clientX, e.clientY]);
+  if (tri) { const o = tri.from.get(e.pointerId); if (o && Math.hypot(e.clientX - o[0], e.clientY - o[1]) > 40) tri.still = false; return; }
+  if (grab?.id === e.pointerId) {
+    grab.dx = e.clientX - grab.p.clientX; grab.dy = e.clientY - grab.p.clientY;
+    if (grab.held) return paint();
+    if (Math.hypot(grab.dx, grab.dy) < 10) return;
+    const { p } = grab; grab = null; start(p); // s'ha mogut de seguida: volia dibuixar o passar pàgina
+  }
+  if (act?.id === e.pointerId) return move(e);
+  if (nav?.pinch && touches.size >= 2) {
+    const [a, b] = [...touches.values()], r = stage.getBoundingClientRect(), ratio = Math.hypot(a[0] - b[0], a[1] - b[1]) / nav.pinch;
+    const mx = (a[0] + b[0]) / 2 - r.left, my = (a[1] + b[1]) / 2 - r.top;
+    if (nav.still && Math.abs(ratio - 1) < .08 && Math.hypot(mx - nav.mx, my - nav.my) < 12) return;
+    nav.still = false;
+    V.s = Math.max(1, Math.min(MAXZ, nav.s * ratio ** 1.8)); // exponent: amb un gest curt ja s'amplia molt
+    V.x = mx - (nav.mx - nav.x) / nav.s * V.s; V.y = my - (nav.my - nav.y) / nav.s * V.s;
+    place(); settle();
+  } else if (nav && !nav.pinch && V.s > 1.02 && !(pins[S.page] && nav.atPin !== false && near(pins[S.page]) && Math.hypot(e.clientX - nav.x0, e.clientY - nav.y0) < 12)) {
+    nav.atPin = false; V.x = nav.x + e.clientX - nav.x0; V.y = nav.y + e.clientY - nav.y0; place(); settle();
+  }
+});
+function up(e) {
+  if (!touches.delete(e.pointerId)) return;
+  const lost = e.type === 'pointercancel';
+  // Molts Android es queden els tres dits per fer captures i ens cancel·len el toc, de vegades abans que vegem el tercer dit.
+  if (!tri && lost && nav?.pinch && nav.still && e.timeStamp - nav.ts < 500) { tri = { t: nav.ts, still: true, from: new Map() }; nav = null; }
+  if (tri) {
+    if (tri.still && e.timeStamp - tri.t < 800) { navigator.vibrate?.(15); quick(); bar(false); } // n'hi ha prou que s'aixequi el primer dit
+    tri.still = false; if (!touches.size) tri = null; return;
+  }
+  if (grab?.id === e.pointerId) {
+    const g = grab, d = Math.hypot(g.dx, g.dy); grab = null; paint();
+    if (lost) return;
+    const list = S.ses.pending().filter((a) => g.ids.has(a.id));
+    if (g.held && d > 35) decide(list, 'no'); else if (d < 12 && e.timeStamp - g.t < 700) decide(list, 'ok');
+    return;
+  }
+  if (act?.id === e.pointerId) return lost ? cancel() : finish();
+  if (nav?.pinch) {
+    if (touches.size) return;
+    const n = nav; nav = null;
+    if (!lost && n.still && e.timeStamp - n.ts < 350) { if (Date.now() - twoTap < 500) { twoTap = 0; resetZoom(); } else twoTap = Date.now(); }
+    return;
+  }
+  const n = nav; nav = null;
+  if (!n || n.id !== e.pointerId || lost) return;
+  const dx = e.clientX - n.x0, dy = e.clientY - n.y0;
+  if (Math.hypot(dx, dy) < 12) {
+    if (e.timeStamp - n.ts > 600 || T.tool) return;
+    const r = stage.getBoundingClientRect(), f = (e.clientX - r.left) / r.width;
+    f < .28 ? go(S.page - 1) : f > .72 ? go(S.page + 1) : bar(document.body.classList.contains('quiet'));
+  } else if (V.s < 1.05 && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) go(S.page + (dx < 0 ? 1 : -1));
+}
+stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+
+/* ---------- Dibuix ---------- */
+function begin(p) {
+  const name = layer() === 'shared' ? 'shared' : 'mine', t = p.rubber ? 'eraser' : T.tool, [x, y] = at(p);
+  if (!S.show[name]) { S.show[name] = true; $('showMine').checked = S.show.mine; $('showShared').checked = S.show.shared; }
+  act = { id: p.pointerId, pen: p.pointerType === 'pen', t, y0: p.clientY };
+  if (t === 'eraser') { act.gone = new Map(); erase(p); return; }
+  if (t === 'symbol' || t === 'text') { // tocar un símbol ja posat l'agafa per moure'l
+    const own = name === 'shared' ? capSolid() : mine(), hit = pick(own.filter((a) => ['symbol', 'text', 'custom'].includes(a.type)), p, 9);
+    if (hit) { act.from = hit; act.off = [hit.x - x, hit.y - y]; act.ann = { ...hit, id: uid(), t: Date.now() }; return paint(); }
+  }
+  if (t === 'pen') act.ann = make({ type: 'stroke', pts: [x, y] });
+  else if (t === 'arrow' || t === 'circle') act.ann = make({ type: t, pts: [x, y, x, y] });
+  else if (t === 'hairpin') act.ann = make({ type: 'hairpin', pts: [x, y, x, y], o: frac(5) });
+  else if (t === 'text') act.ann = make({ type: 'text', text: '', x, y });
+  else { const c = T.customs.find((k) => k.id === T.sym); act.ann = make(c ? { type: 'custom', x, y, d: c.d, lw: c.lw } : { type: 'symbol', x, y, sym: T.sym }); }
+  paint();
+}
+function move(e) {
+  const a = act.ann;
+  if (act.t === 'eraser') return erase(e);
+  if (a.type === 'stroke') { const ev = e.getCoalescedEvents?.() || []; for (const c of ev.length ? ev : [e]) { const p = at(c), n = a.pts.length; if (p[0] !== a.pts[n - 2] || p[1] !== a.pts[n - 1]) a.pts.push(...p); } }
+  else if (a.type === 'hairpin') { // el vèrtex és on s'ha posat el dit; dreta = creixent, esquerra = decreixent; amunt = més obert
+    a.pts[2] = at(e)[0];
+    a.o = Math.max(frac(1.2), Math.min(frac(40), frac(5) + (act.y0 - e.clientY) / (V.W * V.s) * 1.2));
+  } else if (a.pts) { const p = at(e); a.pts[2] = p[0]; a.pts[3] = p[1]; }
+  else { const p = at(e), o = act.off || [0, 0]; act.moved = true; a.x = Math.max(0, Math.min(Q, p[0] + o[0])); a.y = Math.max(0, Math.min(Q, p[1] + o[1])); }
+  paint();
+}
+function erase(e) {
+  for (const a of layer() === 'shared' ? capSolid() : mine()) if (!act.gone.has(a.id)) { const [x, y] = pos(e); if (hits(a, x, y, Math.max(12, a.type === 'stroke' ? a.w * V.W * V.s / 2 : 0), V.W * V.s, V.H * V.s)) act.gone.set(a.id, a); }
+  paint();
+}
+function cancel() { act = nav = grab = null; paint(); }
+function finish() {
+  const { ann: a, t, gone, from, moved } = act; act = null; paint();
+  if (t === 'eraser') { if (gone.size) commit({ del: [...gone.values()] }); return; }
+  if (from) { if (moved && Math.hypot(a.x - from.x, a.y - from.y) > 15) commit({ add: [a], del: [from] }); return; }
+  const long = a.pts && Math.hypot((a.pts.at(-2) - a.pts[0]) * V.W, (a.pts.at(-1) - a.pts[1]) * V.H) / Q * V.s;
+  if (t === 'pen') {
+    if (a.pts.length > 4) a.pts = simplify(a.pts, Math.max(.7, 5 / V.s));
+    if (a.pts.length === 4 && long < 3) a.pts.length = 2;
+    // Traços seguits i propers formen un grup: una paraula escrita a mà s'accepta amb un sol toc.
+    const near = group && group.page === a.page && a.t - group.end < 1200 && Math.hypot((a.pts[0] - group.x) / Q * V.mm, (a.pts[1] - group.y) / Q * V.mm * V.H / V.W) < 25;
+    a.g = near ? group.g : uid(); group = { g: a.g, page: a.page, end: Date.now(), x: a.pts.at(-2), y: a.pts.at(-1) };
+  } else if (a.pts && long < 14) return;
+  if (t === 'text') return askText(a, layer());
+  commit({ add: [a] });
+}
+function askText(a, name) {
+  $('textIn').value = ''; $('textDlg').showModal(); $('textIn').focus();
+  $('textDlg').querySelector('form').onsubmit = () => { const text = $('textIn').value.trim(); if (text && S.ses) commit({ layer: name, add: [{ ...a, text }] }); };
+}
+// En entrar a anotar es recorda com es veia la pàgina per tocar; en sortir, s'hi torna.
+let before = null;
+export const quick = () => choose(T.tool ? null : 'pen');
+// Tocant, la partitura ocupa tota la pantalla. La barra surt amb un toc al mig i marxa sola.
+const STAY = window.__bar ?? 5000; // les proves l'allarguen
+let barT;
+export function bar(on) {
+  clearTimeout(barT); document.body.classList.toggle('quiet', !on && !T.tool);
+  if (on && !T.tool) barT = setTimeout(() => { if (!S.ses || T.tool) return; S.news || document.querySelector('dialog[open]') ? bar(true) : bar(false); }, STAY);
+}
+$('bar').addEventListener('pointerdown', () => { if (!T.tool) bar(true); });
+export function annotate(on) {
+  const was = !$('free').hidden;
+  if (on && !was) { before = V.page ? { page: S.page, view: V.s > 1.03 ? view() : null } : null; bar(true); }
+  $('reader').classList.toggle('edit', on);
+  $('free').hidden = $('music').hidden = !on; $('penBtn').setAttribute('aria-pressed', on);
+  refresh();
+  if (!on && was && S.ses && base) { // si s'ha canviat de pàgina, la nova es mostra amb el seu zoom fixat
+    const b = before; before = null; bar(true);
+    show(false, b?.page === S.page ? b.view : undefined).catch(() => {});
+  }
+}
+// L'espai canvia en obrir les barres d'eines: la pàgina s'hi torna a ajustar, però mai a mig traç.
+let rs;
+const refit = () => { clearTimeout(rs); rs = setTimeout(() => { if (S.ses && base) show(true).catch(() => {}); }, 50); };
+new ResizeObserver(refit).observe(stage);

@@ -1,0 +1,110 @@
+// Transport amb Firebase: Firestore (dades i partitura) i entrada anònima. Vegeu el contracte a transport.js.
+import { initializeApp } from '../vendor/firebase-app.js';
+import { initializeAuth, indexedDBLocalPersistence, signInAnonymously, connectAuthEmulator } from '../vendor/firebase-auth.js';
+import { getFirestore, connectFirestoreEmulator, doc, collection, getDoc, getDocsFromServer, getDocFromServer, setDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, enableNetwork, disableNetwork, Bytes } from '../vendor/firebase-firestore.js';
+
+const LISTED = ['name', 'title', 'sec', 'by', 't', 'closed', 'prod'];
+const PART = 900_000, MAX = 25e6;
+const BEAT = 5 * 60_000; // presència: poques escriptures per no gastar la quota gratuïta
+
+// Els punts viatgen com a text: una llista de números crearia milers d'entrades d'índex.
+const pack = (a) => ({ ...a, ...(a.pts && { pts: a.pts.join(' ') }), ...(a.d && { d: JSON.stringify(a.d) }) });
+const json = (t) => { try { return JSON.parse(t); } catch { return null; } };
+const unpack = (a) => ({ ...a, ...(typeof a.pts === 'string' && { pts: a.pts.split(' ').map(Number) }), ...(typeof a.d === 'string' && { d: json(a.d) }) });
+
+export class FirebaseTransport {
+  static async connect(config, emulator) {
+    const t = new FirebaseTransport(), app = initializeApp(config);
+    t.auth = initializeAuth(app, { persistence: indexedDBLocalPersistence });
+    t.fs = getFirestore(app);
+    if (emulator) { connectAuthEmulator(t.auth, `http://127.0.0.1:${emulator.auth}`, { disableWarnings: true }); connectFirestoreEmulator(t.fs, '127.0.0.1', emulator.firestore); }
+    t.flying = new Map(); t.groups = new Map(); // assaig → grup
+    await t.auth.authStateReady();
+    await t.sign(); t.me = t.uid;
+    return t;
+  }
+  async sign() { if (!this.auth.currentUser) await signInAnonymously(this.auth); this.uid = this.auth.currentUser.uid; }
+  at(code, ...p) { return doc(this.fs, 'sessions', code, ...p); }
+  anns(code) { return collection(this.fs, 'sessions', code, 'anns'); }
+
+  ping() { return getDocFromServer(this.at('00000')); }
+  async getSession(code) { const s = await getDocFromServer(this.at(code)); if (!s.exists()) return null; this.groups.set(code, s.data().group); return s.data(); }
+  async createSession(code, info, pin) {
+    const b = writeBatch(this.fs);
+    b.set(this.at(code), { ...info, owner: this.uid }); this.groups.set(code, info.group);
+    b.set(this.at(code, 'private', 'key'), { pin });
+    b.set(this.at(code, 'leaders', this.uid), { pin });
+    await b.commit();
+  }
+  async claim(code, pin) {
+    try { await setDoc(this.at(code, 'leaders', this.uid), { pin }); return true; }
+    catch (e) { if (e.code === 'permission-denied') return false; throw e; }
+  }
+  // La llista d'assajos és a part, sota un grup: només la veu qui en té l'enllaç. Un assaig hi surt quan ja té la partitura penjada.
+  async patchSession(code, d) {
+    if (!LISTED.some((k) => k in d) && !('pdf' in d)) return updateDoc(this.at(code), d);
+    if (!this.groups.has(code)) await this.getSession(code);
+    const b = writeBatch(this.fs), g = this.groups.get(code); b.update(this.at(code), d);
+    if (g) { const now = { ...(await getDoc(this.at(code))).data(), ...d }; b.set(doc(this.fs, 'groups', g, 'rooms', code), Object.fromEntries(LISTED.map((k) => [k, now[k] ?? null]))); }
+    return b.commit();
+  }
+  async listAnns(code) { return (await getDocsFromServer(this.anns(code))).docs.map((x) => unpack(x.data())); }
+  rooms(fn) { return this.group ? onSnapshot(collection(this.fs, 'groups', this.group, 'rooms'), { includeMetadataChanges: true }, (q) => fn(q.docs.map((d) => ({ ...d.data(), code: d.id })), q.metadata.fromCache), () => {}) : (fn([]), () => {}); }
+
+  // Sense xarxa, el SDK guarda l'escriptura i la promesa queda oberta: en reintentar es reaprofita la mateixa.
+  once(key, fn) {
+    if (!this.flying.has(key)) this.flying.set(key, fn().finally(() => this.flying.delete(key)));
+    return this.flying.get(key);
+  }
+  // rev: número de revisió de la capa compartida. Va en el mateix lot que les marques: així qui les rep sap si són més noves que les que té d'un altre camí.
+  write(code, ops, rev) {
+    return this.once(code + ops.map((o) => o.id + (o.ann ? '+' : '-')).join(), () => {
+      const b = writeBatch(this.fs), col = this.anns(code);
+      for (const o of ops) o.ann ? b.set(doc(col, o.id), pack(o.ann)) : b.delete(doc(col, o.id));
+      if (rev) b.update(this.at(code), { rev });
+      return b.commit();
+    });
+  }
+  watch(code, on) {
+    const live = { includeMetadataChanges: true };
+    const err = (e) => on.error({ code: e.code });
+    // Després d'un tall, el SDK pot trigar fins a un minut a tornar-ho a provar. Aquí se l'hi empeny abans, cada cop més espaiat per no tallar una connexió lenta.
+    let up = false, wait = 5, n = 0; const again = () => { wait = 5; n = 0; };
+    const push = setInterval(() => { if (up || !navigator.onLine || document.visibilityState !== 'visible') return again(); if (++n < wait) return; n = 0; wait = Math.min(wait * 2, 40); disableNetwork(this.fs).then(() => enableNetwork(this.fs)).catch(() => {}); }, 1000);
+    // Les marques i la revisió són dues lectures; el SDK les dona del mateix moment, una darrere l'altra. S'avisa un sol cop, amb totes dues.
+    let d, q, soon; const both = () => { soon ??= setTimeout(() => { soon = undefined; if (!d || !q) return; const cached = d.metadata.fromCache || q.metadata.fromCache || d.metadata.hasPendingWrites || q.metadata.hasPendingWrites; on.anns(q.docs.map((x) => unpack(x.data())), cached, d.data()?.rev || 0, d.exists() ? d.data() : null); }); };
+    const u1 = onSnapshot(this.at(code), live, (s) => { d = s; up = !s.metadata.fromCache; on.online?.(up); if (s.exists()) { this.groups.set(code, s.data().group); on.session(s.data(), s.metadata.fromCache); } both(); }, err);
+    const u2 = onSnapshot(this.anns(code), live, (s) => { q = s; both(); }, err);
+    return () => { u1(); u2(); clearInterval(push); clearTimeout(soon); };
+  }
+
+  async putPdf(code, hash, blob) {
+    if (blob.size > MAX) throw { code: 'too_large' };
+    const u = new Uint8Array(await blob.arrayBuffer()), n = Math.ceil(u.length / PART);
+    for (let i = 0; i < n; i += 4) await Promise.all([0, 1, 2, 3].filter((k) => i + k < n).map((k) =>
+      setDoc(this.at(code, 'pdf', String(i + k)), { d: Bytes.fromUint8Array(u.slice((i + k) * PART, (i + k + 1) * PART)) })));
+    return { parts: n, bytes: u.length };
+  }
+  async getPdf(code, ref) {
+    const parts = await Promise.all(Array.from({ length: ref.parts }, (_, i) => getDoc(this.at(code, 'pdf', String(i)))));
+    const out = new Uint8Array(ref.bytes); let at = 0;
+    for (const p of parts) { if (!p.exists()) throw new Error('falta un tros de la partitura'); const u = p.data().d.toUint8Array(); out.set(u, at); at += u.length; }
+    if (at !== ref.bytes) throw new Error('partitura incompleta');
+    return out.buffer;
+  }
+
+  async channel(code, meta, on) {
+    const me = this.at(code, 'people', this.uid);
+    const beat = () => setDoc(me, { name: (meta.name || '').slice(0, 30), role: meta.role, tow: meta.tow, t: Date.now() }).catch(() => {});
+    let last = [];
+    const tell = () => on.peers(last.filter((p) => p.me || Date.now() - p.t < BEAT * 2.2).sort((a, b) => (a.role === 'cap' ? 0 : 1) - (b.role === 'cap' ? 0 : 1)));
+    beat();
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') beat(); tell(); }, BEAT);
+    const stop = onSnapshot(collection(this.fs, 'sessions', code, 'people'), (q) => { last = q.docs.map((d) => ({ me: d.id === this.uid, id: d.id, tow: !!d.data().tow, name: String(d.data().name || ''), role: d.data().role, t: d.data().t })); tell(); }, () => {});
+    const bye = () => { deleteDoc(me).catch(() => {}); };
+    const back = (e) => e.persisted && beat();
+    addEventListener('pagehide', bye); addEventListener('pageshow', back);
+    // Les anotacions i la pàgina ja arriben al moment pel flux de la base de dades: no cal cap altre canal.
+    return { emit() {}, meta(m) { meta = m; beat(); }, leave() { clearInterval(timer); stop(); removeEventListener('pagehide', bye); removeEventListener('pageshow', back); bye(); } };
+  }
+}
