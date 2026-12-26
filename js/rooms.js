@@ -44,7 +44,7 @@ export function renderRooms() {
 // Només es busca mentre es veu la biblioteca o el diàleg per unir-s'hi: tocant no es gasta res.
 export function watchRooms(again) {
   if (again && stop) { stop(); stop = null; list = []; ready = false; }
-  const want = !!S.tr?.rooms && (!S.ses || $('joinDlg').open);
+  const want = !!S.tr?.rooms && !S.concert && (!S.ses || $('joinDlg').open);
   if (want && !stop) stop = S.tr.rooms((l) => { list = l.filter((r) => !r.closed || mineOf(r.code)).sort((a, b) => !!b.lead - !!a.lead || (b.n || 0) - (a.n || 0) || (b.t || 0) - (a.t || 0)); ready = true; syncNames(list); renderRooms(); });
   if (!want && stop) { stop(); stop = null; }
   renderRooms();

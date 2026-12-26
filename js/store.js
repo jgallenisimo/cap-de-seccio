@@ -34,6 +34,8 @@ export async function set(k, v) {
   mem.set(k, v);
   return false;
 }
+export async function del(k) { mem.delete(k); try { if (await open()) await run('readwrite', (s) => s.delete(k)); } catch { /* ja no hi és */ } }
+export async function keys() { let l = []; try { if (await open()) l = (await run('readonly', (s) => s.getAllKeys())) || []; } catch { /* només la memòria */ } return [...new Set([...l, ...mem.keys()])]; }
 export async function sha256(buf) {
   if (!crypto.subtle) return sha(new Uint8Array(buf)).slice(0, 40); // adreça local sense https
   const h = await crypto.subtle.digest('SHA-256', buf);

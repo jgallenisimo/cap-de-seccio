@@ -1,8 +1,8 @@
 // Pedal: els pedals Bluetooth es comporten com un teclat. Cada acció pot tenir la tecla que es vulgui.
 import { $, el, toast } from './ui.js';
 import * as store from './store.js';
-const DEFAULT = { next: ['ArrowRight', 'ArrowDown', 'PageDown', 'Space', 'Enter'], prev: ['ArrowLeft', 'ArrowUp', 'PageUp'], accept: [], layers: [], undo: [], eraser: [], annotate: [] };
-const LABEL = { next: 'Pàgina següent', prev: 'Pàgina anterior', accept: 'Accepta les marques del cap', layers: 'Mostra o amaga les anotacions', undo: 'Desfés', eraser: 'Canvia entre escriure i esborrar', annotate: 'Entra i surt d\'anotar' };
+const DEFAULT = { next: ['ArrowRight', 'ArrowDown', 'PageDown', 'Space', 'Enter'], prev: ['ArrowLeft', 'ArrowUp', 'PageUp'], accept: [], layers: [], undo: [], eraser: [], annotate: [], nextPiece: [], prevPiece: [] };
+const LABEL = { next: 'Pàgina següent', prev: 'Pàgina anterior', accept: 'Accepta les marques del cap', layers: 'Mostra o amaga les anotacions', undo: 'Desfés', eraser: 'Canvia entre escriure i esborrar', annotate: 'Entra i surt d\'anotar', nextPiece: 'Concert: partitura següent', prevPiece: 'Concert: partitura anterior' };
 const KEY = { ArrowRight: 'Fletxa dreta', ArrowLeft: 'Fletxa esquerra', ArrowUp: 'Fletxa amunt', ArrowDown: 'Fletxa avall', PageDown: 'Av Pàg', PageUp: 'Re Pàg', Space: 'Espai', Enter: 'Retorn' };
 let map = structuredClone(DEFAULT), wait = null;
 const code = (e) => e.code || e.key;

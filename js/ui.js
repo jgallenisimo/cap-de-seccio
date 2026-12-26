@@ -4,7 +4,7 @@ export const all = (sel, root = document) => root.querySelectorAll(sel);
 export const inClaude = !!window.claude?.use;
 
 // Estat únic de l'app oberta.
-export const S = { tr: null, ses: null, score: null, pdf: null, bytes: null, page: 1, private: false, tow: false, sec: null, show: { mine: true, shared: true } };
+export const S = { tr: null, ses: null, concert: null, score: null, pdf: null, bytes: null, page: 1, private: false, tow: false, sec: null, show: { mine: true, shared: true } };
 
 export const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 export const uid = () => [...crypto.getRandomValues(new Uint8Array(10))].map((b) => b.toString(36).padStart(2, '0')).join('').slice(0, 16);

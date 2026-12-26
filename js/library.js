@@ -5,6 +5,7 @@ import { openPdf } from './reader.js';
 import { keys } from './session.js';
 import { exportPdf } from './export.js';
 import { renderRooms, prodOf, roomName } from './rooms.js';
+import { renderConcerts } from './concert.js';
 
 export const lib = { scores: [], prods: [], filter: null };
 const save = () => Promise.all([store.set('scores', lib.scores), store.set('prods', lib.prods)]);
@@ -75,7 +76,7 @@ export async function renderLibrary() {
     if (name) out.push(el('h2', { textContent: name }));
     out.push(el('div', { className: 'cards' }, ...await Promise.all(list.map(card))));
   }
-  $('shelf').replaceChildren(...out); $('empty').hidden = !!out.length || !!p; renderRooms();
+  $('shelf').replaceChildren(...out); $('empty').hidden = !!out.length || !!p; renderConcerts(); renderRooms();
 }
 async function card(s) {
   const src = await store.get('thumb:' + s.hash), ph = src ? null : el('div', { className: 'ph' });
@@ -116,13 +117,17 @@ function options(s) {
 }
 
 /* ---------- Exportació ---------- */
-let job = 0, ready = null;
-const NAME = { all: ' (anotada)', mine: ' (meves)', cap: ' (cap de secció)', none: '' };
-export async function openExport(s) {
+// Les anotacions d'una partitura: pròpies, i del cap (cap: sense les descartades; left: només les que encara no s'han acceptat ni descartat).
+export async function marksOf(s) {
   const own = ((await store.get(keys(s).ownKey)) || []), dec = (s.code && await store.get(keys(s).decKey)) || {}, i = s.code && await store.get('info:' + s.code);
   const open = S.ses && S.score === s, leader = i?.my.role === 'cap';
   const shared = open ? [...S.ses.shared.values()] : (s.code && (await store.get('shared:' + s.code))?.anns) || [];
-  const left = shared.filter((a) => leader || !dec[a.id]), cap = shared.filter((a) => dec[a.id] !== 'no');
+  return { own, leader, left: shared.filter((a) => leader || !dec[a.id]), cap: shared.filter((a) => dec[a.id] !== 'no') };
+}
+let job = 0, ready = null;
+const NAME = { all: ' (anotada)', mine: ' (meves)', cap: ' (cap de secció)', none: '' };
+export async function openExport(s) {
+  const { own, leader, left, cap } = await marksOf(s);
   const choices = [['all', 'Amb totes les anotacions', [left, own]], ['mine', leader ? 'Només les privades' : 'Només les meves i les acceptades', [own]], ...(s.code ? [['cap', leader ? 'Només les compartides' : 'Només les del cap de secció', [cap]]] : []), ['none', 'Sense anotacions', []]];
   $('expSet').replaceChildren(...choices.map(([k, t, l], n) => el('label', {}, el('input', { type: 'radio', name: 'exp', checked: !n, onchange: () => build(s, k, l) }), el('span', { textContent: t }))));
   const can = !!window.CapAndroid || !!navigator.canShare?.({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] }) && !inClaude;

@@ -16,7 +16,7 @@ export class HybridTransport {
     const t = new HybridTransport(); t.groups = !!cloud; t.pins = new Map(); t.claimed = new Set();
     t.near = await LocalTransport.connect(serve, direct); t.me = t.near.me;
     // Buscar un Android a la wifi només quan pot fer falta, i mai per primera vegada amb una partitura oberta: el navegador podria demanar permís.
-    t.near.may = () => (t.near.last.length > 0 || (!t.cloudUp && !t.room)); t.near.pace = () => t.cloudUp ? 8000 : t.near.last.length ? 3000 : 6000; t.near.few = () => t.cloudUp;
+    t.near.may = () => !t.rest && (t.near.last.length > 0 || (!t.cloudUp && !t.room)); t.near.pace = () => t.cloudUp ? 8000 : t.near.last.length ? 3000 : 6000; t.near.few = () => t.cloudUp;
     t.near.state(() => { t.say(); t.relist(); });
     if (cloud) await Promise.race([t.reachCloud(cloud), t.near.up, wait(6000)]);
     return t;
@@ -31,7 +31,7 @@ export class HybridTransport {
   }
   // Tenir wifi no vol dir tenir internet: es comprova preguntant-ho al servei, i només mentre no se sap que n'hi ha.
   async probe() {
-    if (this.cloudUp || this.probing || !navigator.onLine || document.visibilityState !== 'visible') return; this.probing = true;
+    if (this.rest || this.cloudUp || this.probing || !navigator.onLine || document.visibilityState !== 'visible') return; this.probing = true;
     if (await limit(this.cloud.ping(), 5000).then(() => true, () => false)) this.setCloud(true); this.probing = false;
   }
   setCloud(v) { if (v === !!this.cloudUp) return; this.cloudUp = v; this.say(); if (v) this.onCloud?.(); }

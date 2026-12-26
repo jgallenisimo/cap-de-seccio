@@ -9,6 +9,7 @@ import { lib, loadLibrary, renderLibrary, importFiles, addScore, saveScore, open
 import { pickSection, secLong, secName, capOf } from './sections.js';
 import { initRooms, renderRooms, watchRooms, roomName, prodOf } from './rooms.js';
 import { initPedal, openPedal } from './pedal.js';
+import * as Concert from './concert.js';
 import { keepAwake } from './awake.js';
 import { demoPdf } from './demo.js';
 
@@ -36,16 +37,16 @@ async function boot() {
   keepAwake(); navigator.storage?.persist?.().catch(() => {});
   $('who').value = (await store.get('name')) || '';
   await initTools(() => { R.annotate(!!T.tool); });
-  await initPedal(() => !!S.ses, (a) => ({ next: () => R.go(S.page + 1), prev: () => R.go(S.page - 1), undo: R.undo, redo: R.redo, layers: toggleLayers, eraser: swapEraser, annotate: R.quick,
-    accept: () => R.decide(S.ses.pending().filter((x) => S.ses.toLocal(x.page) === S.page), 'ok') })[a]());
-  await loadLibrary(); S.sec = (await store.get('sec')) || null; mySec(); await renderLibrary(); initRooms({
+  await initPedal(() => !!S.ses || !!S.concert, (a) => S.concert ? Concert.act[a]?.() : ({ next: () => R.go(S.page + 1), prev: () => R.go(S.page - 1), undo: R.undo, redo: R.redo, layers: toggleLayers, eraser: swapEraser, annotate: R.quick,
+    accept: () => R.decide(S.ses.pending().filter((x) => S.ses.toLocal(x.page) === S.page), 'ok') })[a]?.());
+  await loadLibrary(); await Concert.initConcerts({ quiet: () => watchRooms(), done: () => { renderLibrary(); watchRooms(); S.publish(); if (S.tr?.catchUp) catchUp(); } }); await Concert.resume(); S.sec = (await store.get('sec')) || null; mySec(); await renderLibrary(); initRooms({
     prod: async (p) => { if (!p.own) await keepProd({ id: p.id, name: p.name, sec: p.sec, by: p.by }); for (const s of lib.scores) if (s.code && s.prod !== p.id && p.list.some((r) => r.code === s.code)) { s.prod = p.id; const my = (await store.get('info:' + s.code))?.my; if (my?.role === 'cap') await keepProd({ id: p.id, lead: true, pin: my.pin }); } await saveScore(); openProd(p); },
     score: (r, join) => enter(r.code, { mine: join ? joining : null, askName: true }),
   }); renderRooms();
   if (!inClaude && !(local && !window.CapAndroid)) { const g = /^#g-([a-z0-9]{16,40})$/i.exec(location.hash); S.group = (await store.get('group')) || null; if (g) await setGroup(g[1]); }
   if (local && !window.CapAndroid) sameAddress();
   online = connect().catch((e) => { console.warn(e); return null; }).then((tr) => {
-    S.tr = tr; if (tr?.groups) { tr.group = S.group; $('pass').hidden = !LINK; }
+    S.tr = tr; if (tr && S.concert) tr.rest = true; if (tr?.groups) { tr.group = S.group; $('pass').hidden = !LINK; }
     if (tr?.state) tr.state((v, text) => { $('net').textContent = text || (v ? 'A punt, sense internet' : 'Tornant a connectar…'); $('nearBtn').hidden = !tr.near?.direct || tr.near.live || !!tr.cloudUp; nearUi(); if (v) S.publish(); if (!S.ses) renderRooms(); }); else $('net').textContent = tr ? 'Connectat' : 'Sense connexió. Les partitures del dispositiu funcionen igualment.';
     if (tr?.catchUp) { tr.onCloud = catchUp; if (tr.cloudUp) catchUp(); }
     if (tr && S.ses?.code) { S.ses.attach(tr); status(); }
@@ -55,10 +56,10 @@ async function boot() {
   const slow = setTimeout(() => $('net').textContent = 'La connexió triga. Mentrestant pots obrir les partitures del dispositiu.', 10000); online.then(() => clearTimeout(slow));
   // Si el sistema ha tancat l'app o s'ha recarregat, es torna on era.
   const m = /^#s-([a-z0-9]{5})$/i.exec(location.hash), last = await store.get('open'), s = last && lib.scores.find((x) => x.id === last);
-  if (m && s?.code !== m[1].toUpperCase()) { await online; enter(m[1], { askName: true }); } else if (s) S.open(s);
+  if (S.concert) return; if (m && s?.code !== m[1].toUpperCase()) { await online; enter(m[1], { askName: true }); } else if (s) S.open(s);
 }
 
-const catchUp = () => S.tr.catchUp(lib.scores.filter((s) => s.code).map((s) => s.code));
+const catchUp = () => !S.concert && S.tr.catchUp(lib.scores.filter((s) => s.code).map((s) => s.code));
 const offline = () => !S.tr || S.tr.reach === false;
 
 // Sense internet, des de la web instal·lada: entrar a la wifi que ha creat l'Android i prou. El número només cal si és una altra wifi.
@@ -130,7 +131,7 @@ function leave() {
 }
 // El botó «enrere» d'Android tanca el diàleg o torna a la biblioteca, però no tanca l'app.
 try { history.pushState({ app: 1 }, ''); } catch { /* no permès */ }
-addEventListener('popstate', () => { const d = document.querySelector('dialog[open]'); if (d) d.close(); else if (S.ses) leave(); else if (lib.filter) { lib.filter = null; renderLibrary(); } try { history.pushState({ app: 1 }, ''); } catch { /* no permès */ } });
+addEventListener('popstate', () => { const d = document.querySelector('dialog[open]'); if (S.concert) Concert.bar(true); else if (d) d.close(); else if (S.ses) leave(); else if (lib.filter) { lib.filter = null; renderLibrary(); } try { history.pushState({ app: 1 }, ''); } catch { /* no permès */ } });
 
 /* ---------- Sessions compartides ---------- */
 // Crear una producció: només el nom, i després el cap hi afegeix les partitures que vol. Cada partitura compartida és una sessió:
@@ -181,7 +182,7 @@ async function publish(s, p, buf, pdf) {
 // Les partitures que el cap ha posat en una producció i encara no s'han pogut compartir. Retorna quantes en queden.
 let sending = null, retry;
 S.publish = () => sending ? sending.then(S.publish) : sending = (async () => { // si ja n'hi ha una tanda en marxa, després es miren les que s'hi han afegit
-  clearTimeout(retry);
+  clearTimeout(retry); if (S.concert) return 0;
   const todo = () => lib.scores.filter((s) => !s.code && !s.layer && s !== S.score && lib.prods.some((p) => p.id === s.prod && p.lead)), first = todo(); if (!first.length) return 0;
   if (offline()) return first.length;
   try { for (let s, n = first.length; (s = todo()[0]) && n-- > 0;) { const buf = await store.get('pdf:' + s.hash); await publish(s, lib.prods.find((p) => p.id === s.prod), buf, await R.openPdf(buf)); if (!S.ses) renderLibrary(); } } catch (e) { console.warn('compartir', e); }
