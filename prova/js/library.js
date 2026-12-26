@@ -101,8 +101,8 @@ $('prodOpts').onclick = async () => {
   if (!p.shared) opts.push(['Comparteix-la amb la secció', () => S.newProd(null, p)]);
   opts.push(['Elimina la producció', async () => {
     if (p.lead && !p.closed && !await share(mine(), { closed: true })) return;
-    const i = lib.prods.indexOf(p); lib.prods.splice(i, 1); lib.filter = null; await save(); renderLibrary();
-    toast('Producció eliminada. Les partitures es conserven.', 'Desfés', async () => { lib.prods.splice(i, 0, p); await save(); renderLibrary(); if (p.lead && !p.closed) share(mine(), { closed: false }); });
+    const i = lib.prods.indexOf(p); lib.prods.splice(i, 1); lib.filter = null; await save(); if (p.gc) await S.dropCode(p.gc); renderLibrary();
+    toast('Producció eliminada. Les partitures es conserven.', 'Desfés', async () => { lib.prods.splice(i, 0, p); await save(); if (p.gc) await S.addCode(p.gc); renderLibrary(); if (p.lead && !p.closed) share(mine(), { closed: false }); });
   }]);
   if (!p.lead && p.shared) opts.shift(); // el nom el posa el cap
   const i = await pickOne(p.name, '', opts.map(([t]) => t)); if (i >= 0) opts[i][1]();

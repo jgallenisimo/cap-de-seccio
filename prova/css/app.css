@@ -150,7 +150,7 @@ label,.lab{color:var(--dim)}label.btn{color:var(--ink)}label.solid{color:var(--o
 .room.on{border-color:var(--act);background:var(--soft)}.room span{flex:1;min-width:0}.room b{display:block;font-size:18px;font-weight:600;overflow-wrap:anywhere}.room small{display:block;font-size:14px;color:var(--dim)}.room i{flex:none;font-style:normal;font-weight:600;color:var(--act)}
 .qr{background:#fff;border-radius:12px;width:min(100%,260px);align-self:center}.qr svg{display:block;width:100%;height:auto;fill:#000;stroke:none}.sel{white-space:pre-line;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
 
-.sel.big{font-size:1.6rem;letter-spacing:.06em}
+.sel.big{font-size:1.6rem;letter-spacing:.06em}#invCode{color:var(--ink,#f4f2f0);text-align:center}
 
 /* Mode concert: per damunt de tot; només la partitura, i una barra que surt amb un toc al mig. */
 #concert{position:fixed;inset:0;z-index:20;background:#000;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}

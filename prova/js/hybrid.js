@@ -25,7 +25,7 @@ export class HybridTransport {
     for (;;) {
       try { this.cloud = await cloud(); break; } catch (e) { console.warn('internet', e); await Promise.race([wait(20000), new Promise((r) => addEventListener('online', r, { once: true }))]); }
     }
-    this.cloud.group = this.wanted; if (this.me !== this.cloud.me) { this.me = this.near.me = this.cloud.me; store.set('device', this.me); if (this.near.live) this.near.enter(); }
+    this.cloud.codes = this.wanted; if (this.me !== this.cloud.me) { this.me = this.near.me = this.cloud.me; store.set('device', this.me); if (this.near.live) this.near.enter(); }
     addEventListener('offline', () => this.setCloud(false)); addEventListener('online', () => this.probe()); setInterval(() => this.probe(), 10000); await this.probe();
     this.relist(); if (this.room) this.joinCloud(this.room);
   }
@@ -38,7 +38,8 @@ export class HybridTransport {
   get reach() { return this.near.live || !!this.cloudUp; }
   state(fn) { this.tell = fn; this.say(); }
   say() { this.tell?.(this.reach, this.cloudUp ? 'Connectat' : this.near.live && !this.near.serve ? 'Connectat sense internet' : this.near.live ? 'A punt, sense internet' : 'Sense connexió. Les partitures del dispositiu funcionen igualment.'); }
-  set group(g) { this.wanted = g; if (this.cloud) { this.cloud.group = g; this.relist(); } }
+  set codes(l) { this.wanted = l; if (this.cloud) { this.cloud.codes = l; this.relist(); } } // les invitacions que té aquest dispositiu
+  look(code) { return this.cloud && this.cloudUp ? limit(this.cloud.look(code), 10000) : Promise.reject({ code: 'offline' }); }
 
   // --- la llista de produccions ---
   rooms(fn) {
@@ -48,8 +49,8 @@ export class HybridTransport {
   }
   relist() {
     const l = this.listing; if (!l || !this.cloud) return; this.listening?.(); this.listening = null;
-    if (!this.cloud.group) { l.cloud = []; l.ready = true; return this.mix(l); }
-    this.listening = this.cloud.rooms((x, cached) => { this.setCloud(!cached); if (cached && !x.length) return; l.cloud = x; l.ready = true; this.mix(l); });
+    if (!this.wanted?.length) { l.cloud = []; l.ready = true; return this.mix(l); }
+    this.listening = this.cloud.rooms((x, cached, whole) => { this.setCloud(!cached); if ((cached || !whole) && !x.length) return; l.cloud = x; l.ready ||= whole; this.mix(l); });
   }
   mix(l) {
     if (l !== this.listing || (!l.ready && !l.near.length)) return; const m = new Map(l.cloud.map((r) => [r.code, r]));
@@ -143,7 +144,7 @@ export class HybridTransport {
   }
   async repair(code, pin, info, anns, rev, { list, rev: at, doc }, ir = 0) {
     const c = this.cloud, ok = (p) => limit(p, 30000), mine = Object.fromEntries(INFO.filter((k) => k in info).map((k) => [k, info[k]]));
-    if (!doc) { const { pdf, rev: _, ...x } = info; await ok(c.createSession(code, { ...x, pdf: null, ...(this.wanted && { group: x.group || this.wanted }) }, pin)); this.claimed.add(code); }
+    if (!doc) { const { pdf, rev: _, ...x } = info; await ok(c.createSession(code, { ...x, pdf: null, ...(this.groupFor && { group: x.group || await this.groupFor(x) }) }, pin)); this.claimed.add(code); }
     else if (!this.claimed.has(code)) { if (!(await ok(c.claim(code, pin)))) throw new Error('clau'); this.claimed.add(code); }
     if (rev > at) {
       const there = new Map(list.map((a) => [a.id, a])), here = new Map(anns.map((a) => [a.id, a])), ops = [];

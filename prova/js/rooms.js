@@ -17,7 +17,7 @@ const live = (l) => { const n = l.reduce((a, r) => a + (r.n || 0), 0); return l.
 // Les que ja tens i les que es veuen ara a la secció, juntes.
 function prods() {
   const m = new Map(lib.prods.filter((p) => p.shared).map((p) => [p.id, { ...p, own: true, list: [] }]));
-  for (const r of list) { const id = prodOf(r), p = m.get(id) || { id, name: roomName(r), sec: r.sec, by: r.by, list: [] }; p.list.push(r); m.set(id, p); }
+  for (const r of list) { const id = prodOf(r), p = m.get(id) || { id, name: roomName(r), sec: r.sec, by: r.by, list: [] }; p.gc ||= r.gc; p.list.push(r); m.set(id, p); }
   return [...m.values()];
 }
 // Partitures d'una producció que encara no són en aquest dispositiu.
@@ -27,18 +27,18 @@ const off = () => !S.tr || S.tr.reach === false;
 export const looking = () => !!S.tr?.rooms && !ready && !off();
 
 export function renderRooms() {
-  const all = prods(), shown = all.filter((p) => every || !p.sec || p.sec === S.sec), rest = all.length - shown.length;
-  $('roomBox').hidden = !!lib.filter;
+  const all = prods(), shown = all.filter((p) => every || p.gc || !p.sec || p.sec === S.sec), rest = all.length - shown.length;
+  $('roomBox').hidden = !!lib.filter; $('prodInvite').hidden = !lib.prods.find((p) => p.id === lib.filter)?.lead || !(S.tr?.groups || window.CapAndroid);
   $('roomsTitle').textContent = S.sec ? 'Produccions de ' + (every ? 'totes les seccions' : secName(S.sec)) : 'Produccions';
   $('secFirst').hidden = !!S.sec; $('rooms').hidden = !S.sec;
   const seen = JSON.stringify([all, every, S.sec, lib.scores.map((s) => [s.code, s.prod]), ready, off(), lib.filter]); if (seen === renderRooms.seen) return; renderRooms.seen = seen;
   $('rooms').replaceChildren(...shown.map((p) => { const n = new Set([...p.list.map((r) => r.code), ...lib.scores.filter((s) => s.prod === p.id).map((s) => s.code || s.id)]).size, now = live(p.list);
-    return button(p.name, [every || !p.sec ? p.sec || 'Sense secció' : '', n ? many(n) : 'Encara sense partitures', p.by && 'cap: ' + p.by, now], p.own ? 'Obre' : 'Entra', !!now, () => go.prod(p)); }));
+    return button(p.name, [every || p.sec !== S.sec ? p.sec || 'Sense secció' : '', n ? many(n) : 'Encara sense partitures', p.by && 'cap: ' + p.by, now], p.own ? 'Obre' : 'Entra', !!now, () => go.prod(p)); }));
   $('joinList').replaceChildren(...list.filter((r) => (!r.sec || r.sec === S.sec) && !mineOf(r.code)).map((r) => button(r.title || roomName(r), [roomName(r) !== r.title && roomName(r), r.by && 'cap: ' + r.by], 'Tria', false, () => { $('joinDlg').close(); go.score(r, true); })));
   $('more').replaceChildren(...(lib.filter && missing(lib.filter).length ? [el('h3', { textContent: 'Partitures del cap' }), ...missing(lib.filter).map((r) => button(r.title || roomName(r), [live([r])], 'Entra', !!live([r]), () => go.score(r)))] : []));
   $('roomsNote').hidden = !S.sec || !!shown.length;
   $('roomsNote').textContent = off() ? 'Sense connexió no es poden buscar produccions. Les partitures que ja tens s\'obren igualment.' : !S.tr.rooms ? 'Entra-hi amb el codi que t\'ha donat el cap.' : !ready ? 'Buscant produccions…'
-    : local && !S.tr.cloudUp ? `Ara no se'n veu cap. Entra a la wifi que ha creat el cap: escaneja amb la càmera el codi que ensenya. Després, la producció sortirà aquí sola.` : 'Encara no n\'hi ha cap. Quan el cap en creï una, sortirà aquí sola.';
+    : local && !S.tr.cloudUp ? `Ara no se'n veu cap. Entra a la wifi que ha creat el cap: escaneja amb la càmera el codi que ensenya. Després, la producció sortirà aquí sola.`  : S.tr.groups && S.tr.cloudUp ? 'Per entrar en una producció, escaneja el codi QR del cap o toca «Tinc un codi».' : 'Encara no n\'hi ha cap. Quan el cap en creï una, sortirà aquí sola.';
   $('roomsAll').hidden = !rest && !every; $('roomsAll').textContent = every ? 'Només la meva secció' : `Altres seccions (${rest})`;
 }
 // Només es busca mentre es veu la biblioteca o el diàleg per unir-s'hi: tocant no es gasta res.

@@ -6,7 +6,7 @@ import { Book, warm, sweep, shedPics } from './pages.js';
 import { Session, limit, keys } from './session.js';
 import { initTools, choose, swapEraser, T } from './tools.js';
 import * as R from './reader.js';
-import { lib, loadLibrary, renderLibrary, importFiles, addScore, saveScore, openExport, link, keepProd, openProd, refresh } from './library.js';
+import { lib, loadLibrary, renderLibrary, importFiles, addScore, saveScore, openExport, link, keepProd, openProd, prodNow, refresh } from './library.js';
 import { pickSection, secLong, secName, capOf } from './sections.js';
 import { initRooms, renderRooms, watchRooms, roomName, prodOf } from './rooms.js';
 import { initPedal, openPedal } from './pedal.js';
@@ -14,11 +14,10 @@ import * as Concert from './concert.js';
 import * as Study from './study.js';
 import { keepAwake } from './awake.js';
 import { demoPdf } from './demo.js';
+import { addCode, codeFor, codeOf, dropCode, groupOf, hasLeft, loadCodes, nice, openInvite, prodCode, rand } from './invite.js';
 
 const LINK = local ? site : inClaude ? document.querySelector('meta[name=app-link]').content : location.href.split('#')[0];
 const config = window.__firebase?.config || firebaseConfig; // les proves hi injecten l'emulador
-const ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const rand = (n) => [...crypto.getRandomValues(new Uint32Array(n))].map((v) => ABC[v % ABC.length]).join('');
 let online; // promesa: la connexió amb el servei
 
 async function connect() {
@@ -45,14 +44,14 @@ async function boot() {
   await initPedal(() => !!S.ses || !!S.concert || !!S.study, (a) => S.concert ? Concert.act[a]?.() : S.study ? Study.act[a]?.() : ({ next: () => R.go(S.page + 1), prev: () => R.go(S.page - 1), undo: R.undo, redo: R.redo, layers: toggleLayers, eraser: swapEraser, annotate: R.quick,
     accept: () => R.decide(S.ses.pending().filter((x) => S.ses.toLocal(x.page) === S.page), 'ok') })[a]?.());
   await loadLibrary(); await Concert.initConcerts({ quiet: () => watchRooms(), done: () => { renderLibrary(); watchRooms(); S.publish(); if (S.tr?.catchUp) catchUp(); } }); const stuck = tries() >= 2; tries(stuck ? 0 : tries() + 1); await Concert.resume(() => !stuck); S.sec = (await store.get('sec')) || null; mySec(); await renderLibrary(); initRooms({
-    prod: async (p) => { if (!p.own) await keepProd({ id: p.id, name: p.name, sec: p.sec, by: p.by }); for (const s of lib.scores) if (s.code && s.prod !== p.id && p.list.some((r) => r.code === s.code)) { s.prod = p.id; const my = (await store.get('info:' + s.code))?.my; if (my?.role === 'cap') await keepProd({ id: p.id, lead: true, pin: my.pin }); } await saveScore(); openProd(p); },
+    prod: async (p) => { if (!p.own) await keepProd({ id: p.id, name: p.name, sec: p.sec, by: p.by, ...(p.gc && { gc: p.gc }) }); for (const s of lib.scores) if (s.code && s.prod !== p.id && p.list.some((r) => r.code === s.code)) { s.prod = p.id; const my = (await store.get('info:' + s.code))?.my; if (my?.role === 'cap') await keepProd({ id: p.id, lead: true, pin: my.pin }); } await saveScore(); openProd(p); },
     score: (r, join) => enter(r.code, { mine: join ? joining : null, askName: true }),
   }); renderRooms();
-  if (!inClaude && !(local && !window.CapAndroid)) { const g = /^#g-([a-z0-9]{16,40})$/i.exec(location.hash); S.group = (await store.get('group')) || null; if (g) await setGroup(g[1]); }
+  if (!inClaude && !(local && !window.CapAndroid)) { await loadCodes(); S.linked = /^#p-([a-z0-9]{8})$/i.exec(location.hash)?.[1].toUpperCase(); if (navigator.standalone && hasLeft(S.linked)) S.linked = null; linkNote(); } // la icona de l'iPad porta sempre l'enllaç: si la producció s'ha eliminat, no torna
   if (local && !window.CapAndroid) sameAddress();
   window.__ready = true; $('rescue').hidden = true; calm(); store.onOther(elsewhere); idleWork();
   online = connect().catch((e) => { console.warn(e); return null; }).then((tr) => {
-    S.tr = tr; if (tr && S.concert) tr.rest = true; if (tr?.groups) { tr.group = S.group; $('pass').hidden = !LINK; }
+    S.tr = tr; if (tr && S.concert) tr.rest = true; if (tr?.groups) { tr.codes = S.codes; tr.groupFor = async (info) => { const p = lib.prods.find((x) => x.id === info.prod); return p ? groupOf(await codeFor(p)) : null; }; }
     if (tr?.state) tr.state((v, text) => { $('net').textContent = text || (v ? 'A punt, sense internet' : 'Tornant a connectar…'); $('nearBtn').hidden = !tr.near?.direct || tr.near.live || !!tr.cloudUp; nearUi(); if (v) S.publish(); if (!S.ses) renderRooms(); }); else $('net').textContent = tr ? 'Connectat' : 'Sense connexió. Les partitures del dispositiu funcionen igualment.';
     if (tr?.catchUp) { tr.onCloud = catchUp; if (tr.cloudUp) catchUp(); }
     if (tr && S.ses?.code) { S.ses.attach(tr); status(); }
@@ -62,7 +61,7 @@ async function boot() {
   const slow = setTimeout(() => $('net').textContent = 'La connexió triga. Mentrestant pots obrir les partitures del dispositiu.', 10000); online.then(() => clearTimeout(slow));
   // Si el sistema ha tancat l'app o s'ha recarregat, es torna on era.
   const m = /^#s-([a-z0-9]{5})$/i.exec(location.hash), last = stuck ? null : await store.peek('open'), s = last && lib.scores.find((x) => x.id === last);
-  if (S.concert) return; if (stuck) return store.set('open', null); if (m && s?.code !== m[1].toUpperCase()) { await Promise.race([online, nap(10000)]); enter(m[1], { askName: true }); } else if (s) S.open(s);
+  if (S.concert) return; if (stuck) return store.set('open', null); if (S.linked && !S.codes.includes(S.linked)) return joinProd(S.linked); if (m && s?.code !== m[1].toUpperCase()) { await Promise.race([online, nap(10000)]); enter(m[1], { askName: true }); } else if (s) S.open(s);
 }
 
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -93,15 +92,25 @@ $('nearGo').onclick = async () => {
   $('nearState').textContent = 'Connectant…'; await n.aim(k); if (n.live) nearUi(); else $('nearState').textContent = 'No respon ningú. Comprova que aquest dispositiu sigui a la wifi de l\'Android i que l\'app hi sigui oberta.';
 };
 
-// El grup: qui obre l'enllaç que li passen hi queda apuntat i veu les mateixes produccions. No cal compte ni posar cap codi.
-async function setGroup(g) { S.group = g; await store.set('group', g); if (S.tr) { S.tr.group = g; watchRooms(true); } if (!S.ses) address(null); }
-const needGroup = async () => { if (!S.group) await setGroup(rand(20)); };
-$('pass').onclick = async () => {
-  await needGroup(); const url = LINK + '#g-' + S.group;
-  if (navigator.share && matchMedia('(pointer:coarse)').matches) try { return await navigator.share({ title: 'Cap de secció', url }); } catch (e) { if (e.name === 'AbortError') return; }
-  try { await navigator.clipboard.writeText(url); toast('Enllaç copiat. Qui l\'obri veurà les teves produccions.'); } catch { toast(url); }
-};
-addEventListener('hashchange', () => { if (/^#(g|s)-/i.test(location.hash)) location.reload(); });
+// Les invitacions: qui n'obre l'enllaç, n'escaneja el QR o n'escriu el codi entra en aquella producció, i en cap altra (invite.js). No cal cap compte.
+S.addCode = addCode; S.dropCode = dropCode;
+async function invite(p) {
+  if (window.CapAndroid && !S.tr?.cloudUp) return (await import('./android.js')).invite(); // sense internet, la wifi que fa l'Android
+  if (p) openInvite(p, LINK);
+}
+$('invNear').hidden = !window.CapAndroid; $('invNear').onclick = async () => { $('inviteDlg').close(); (await import('./android.js')).invite(); };
+$('prodInvite').onclick = () => invite(prodNow());
+async function joinProd(code) {
+  const tr = S.tr || await Promise.race([online, nap(12000)]);
+  if (tr && !tr.groups) return toast('Encara no s\'hi pot entrar per internet. Entra a la wifi que ha creat l\'Android de la secció i la producció sortirà aquí sola.');
+  await addCode(code); let rows;
+  try { rows = await busy('Buscant la producció…', () => limit(tr.look(code), 12000)); } catch { return toast('Ara no hi ha internet. La producció sortirà aquí quan n\'hi hagi.'); }
+  const r = rows.find((x) => !x.closed); if (!r) return toast('Amb aquest codi encara no hi ha cap partitura. Comprova que sigui el bo. Quan el cap n\'hi posi una, sortirà aquí sola.');
+  if (!S.sec && r.sec) setMySec(r.sec);
+  const p = await keepProd({ id: prodOf(r), name: roomName(r), sec: r.sec, by: r.by, gc: code });
+  if (!S.ses) openProd(p); else if (joining) { $('joinDlg').showModal(); watchRooms(); } // des d'una partitura oberta: ara en surten les de la producció i es tria quina és
+}
+addEventListener('hashchange', () => { if (/^#(p|s)-/i.test(location.hash)) location.reload(); });
 
 /* ---------- Obrir i tancar ---------- */
 S.open = async (score) => {
@@ -146,7 +155,7 @@ async function start(score, buf, doc, saved) {
 }
 S.visit = (n) => R.go(n, true); // des de l'estudi
 S.onPage = (n) => { S.score.page = n; saveScore(); };
-function address(code) { try { history.replaceState(history.state, '', code ? '#s-' + code.toLowerCase() : S.group && !inClaude && !local ? '#g-' + S.group : location.pathname + location.search); } catch { if (code) location.hash = 's-' + code.toLowerCase(); } }
+function address(code) { try { history.replaceState(history.state, '', code ? '#s-' + code.toLowerCase() : S.linked ? '#p-' + S.linked.toLowerCase() : location.pathname + location.search); } catch { if (code) location.hash = 's-' + code.toLowerCase(); } }
 function leave() {
   if (!S.ses) return; const back = S.fromStudy; S.fromStudy = null; R.arm(false);
   S.ses.close(); S.pdf?.close(); S.ses = S.score = S.pdf = S.bytes = null; store.set('open', null); store.set('tow', null); address(null); choose(null);
@@ -179,7 +188,7 @@ $('newForm').onsubmit = async (e) => {
   if (!on) { lib.prods.unshift({ id, name, t: Date.now() }); if (score) score.prod = id; await saveScore(); return S.ses ? status() : openProd({ id }); }
   if (!S.sec) { setMySec(sec); renderRooms(); }
   const p = await keepProd({ id, name, sec, by, lead: true, pin: rand(8) });
-  if (score) { score.prod = p.id; await saveScore(); await shareOne(score, p, marks); } else { await openProd(p); if (prod) S.publish(); if (window.CapAndroid) (await import('./android.js')).invite(true); }
+  if (score) { score.prod = p.id; await saveScore(); await shareOne(score, p, marks); } else { await openProd(p); if (prod) S.publish(); if (window.CapAndroid && !S.tr?.cloudUp) (await import('./android.js')).invite(true); }
 };
 // Comparteix una partitura des del lector o des de les opcions, i l'obre.
 async function shareOne(s, p, marks) {
@@ -191,15 +200,15 @@ async function shareOne(s, p, marks) {
     });
     if (!on) return S.ses ? null : renderLibrary();
     if (marks) R.sendMine();
-    if (window.CapAndroid) (await import('./android.js')).invite(); else openMenu();
+    if (window.CapAndroid && !S.tr?.cloudUp) invite(); else openMenu();
   } catch (e) { fail(e, 'No s\'ha pogut compartir la partitura.'); }
 }
 const going = new Set(); // les que s'estan compartint ara
 async function publish(s, p, buf) { going.add(s); try { return await share(s, p, buf); } finally { going.delete(s); } }
 async function share(s, p, buf) {
-  const tr = S.tr; if (tr.groups) await needGroup();
+  const tr = S.tr, gc = tr.groups && await codeFor(p);
   let code; do code = rand(5); while (await limit(tr.getSession(code), 15000));
-  const info = { v: 1, prod: p.id, name: p.name, title: s.title, sec: p.sec, by: p.by || '', hash: s.hash, pdf: null, pages: s.pages, page: s.page || 1, t: Date.now(), ...(p.closed && { closed: true }), ...(tr.groups && { group: S.group }) };
+  const info = { v: 1, prod: p.id, name: p.name, title: s.title, sec: p.sec, by: p.by || '', hash: s.hash, pdf: null, pages: s.pages, page: s.page || 1, t: Date.now(), ...(p.closed && { closed: true }), ...(gc && { group: groupOf(gc) }) };
   await limit(tr.createSession(code, info, p.pin), 20000);
   info.pdf = await limit(tr.putPdf(code, s.hash, new Blob([buf], { type: 'application/pdf' })), 180000);
   await limit(tr.patchSession(code, { pdf: info.pdf }), 20000);
@@ -221,7 +230,7 @@ S.patchAll = async (list, d) => { const tr = S.tr; if (list.length && offline())
 const ownPdf = () => new Promise((ok) => { const i = $('pdfJoin'); i.value = ''; i.onchange = () => ok(i.files[0] || null); i.oncancel = () => ok(null); i.click(); });
 async function enter(raw, { mine, change, askName } = {}) {
   const [code, pin] = raw.toUpperCase().replace(/\s/g, '').split('-');
-  if (!/^[A-Z0-9]{5}$/.test(code)) return toast('El codi té 5 lletres o números.');
+  if (!/^[A-Z0-9]{5}$/.test(code)) return toast('El codi d\'una producció té 8 lletres o números.');
   const saved = await store.get('info:' + code); let name = $('who').value.trim();
   if (askName && !name && !(await store.get('asked'))) { store.set('asked', true); name = (await ask('El teu nom, perquè el cap sàpiga qui hi ha (opcional)'))?.slice(0, 30) || ''; $('who').value = name; }
   store.set('name', name);
@@ -229,7 +238,6 @@ async function enter(raw, { mine, change, askName } = {}) {
     await busy('Obrint la partitura…', async (alive) => {
       const tr = S.tr || await Promise.race([online, nap(12000)]); let info = null, down = !tr || offline();
       if (tr && !offline()) try { info = await limit(tr.getSession(code), 15000); } catch { down = true; }
-      if (info?.group && !S.group && tr.groups) await setGroup(info.group);
       if (!info) {
         if (!saved || (!down && !local && !tr.near)) return toast(down ? 'No hi ha connexió i aquesta partitura no és al dispositiu.' : local ? 'En aquesta wifi no hi ha cap partitura amb aquest codi. L\'aparell del cap ha de tenir l\'app oberta i heu de ser a la mateixa wifi.' : 'No hi ha cap partitura amb aquest codi. Si l\'han compartida amb l\'app d\'Android, s\'hi entra des de l\'app.');
         info = saved.info; down = true;
@@ -264,7 +272,8 @@ async function enter(raw, { mine, change, askName } = {}) {
       if (!alive()) return;
       if (was && was !== score) was.code = null;
       const next = { info, my }; await store.set('info:' + code, next);
-      const prod = await keepProd({ id: prodOf({ ...info, code }), name: roomName(info), sec: info.sec, by: info.by, ...(my.role === 'cap' && { lead: true, pin: my.pin }) }); if (lib.filter) lib.filter = prod.id;
+      const gc = codeOf(info.group); if (gc) await addCode(gc);
+      const prod = await keepProd({ ...(gc && { gc }), id: prodOf({ ...info, code }), name: roomName(info), sec: info.sec, by: info.by, ...(my.role === 'cap' && { lead: true, pin: my.pin }) }); if (lib.filter) lib.filter = prod.id;
       if (score) {
         if (info.sec) score.sec = info.sec;
         score.prod = prod.id; await link(score, code); await start(score, buf, null, next);
@@ -362,7 +371,7 @@ function openMenu() {
     const own = s.leader ? R.ownMarks().length : 0, wait = s.pending().length;
     $('sendMine').hidden = !own; $('sendMine').textContent = `Envia les privades a tothom (${own})`; $('acceptAll').hidden = !wait; $('acceptAll').textContent = `Accepta totes les marques del cap (${wait})`;
     $('change').hidden = s.leader; $('mKind').hidden = s.leader; $('mKind').textContent = S.score.layer ? 'Toques amb la partitura de referència.' : 'Toques amb la teva partitura.';
-    $('invite').hidden = $('copyLink').hidden = false; $(window.CapAndroid ? 'copyLink' : 'invite').hidden = true;
+    $('invite').hidden = !(window.CapAndroid || S.tr?.groups); $('copyLink').hidden = !$('invite').hidden;
     $('mCode').textContent = s.code; $('mPin').hidden = !s.leader; $('recover').hidden = s.leader;
     $('mPin').textContent = s.leader ? `Per continuar com a cap en un altre dispositiu, entra amb ${s.code}-${s.my.pin || s.info.pin}.` : '';
     const n = [...s.shared.keys()].filter((k) => s.dec[k] === 'no').length; $('recover').disabled = !n; $('recover').textContent = n ? `Recupera les descartades (${n})` : 'Cap anotació descartada'; peers();
@@ -395,10 +404,10 @@ let joining = null; // la partitura oberta que es farà servir, si n'hi ha
 $('joinOpen').onclick = () => { joining = null; $('joinTitle').textContent = 'Entra amb un codi'; $('joinList').hidden = true; $('joinDlg').showModal(); };
 $('joinThis').onclick = () => { joining = S.score; $('joinTitle').textContent = 'Per a quina partitura?'; $('menu').close(); $('joinList').hidden = false; $('joinDlg').showModal(); watchRooms(); };
 $('joinDlg').addEventListener('close', () => setTimeout(watchRooms));
-$('joinForm').onsubmit = () => { enter($('code').value, { mine: joining }); $('code').value = ''; };
+$('joinForm').onsubmit = () => { const v = $('code').value, p = prodCode(v); $('code').value = ''; if (p) { const name = $('who').value.trim(); if (name) store.set('name', name); joinProd(p); } else enter(v, { mine: joining }); };
 $('newOpen').onclick = () => create();
 $('change').onclick = () => { $('menu').close(); enter(S.ses.code, { change: true }); };
-$('invite').onclick = async () => { $('menu').close(); (await import('./android.js')).invite(); };
+$('invite').onclick = () => { $('menu').close(); invite(lib.prods.find((p) => p.id === S.score.prod)); };
 $('demo').onclick = async () => { const r = await addScore(await demoPdf(), 'Partitura de prova'); S.open(r.score); };
 $('pdfNew').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) importFiles(f); };
 addEventListener('online', () => { status(); S.publish(); }); addEventListener('offline', status);
@@ -424,4 +433,10 @@ for (const id of ['aAbout', 'mAbout']) $(id).onclick = () => { $(id).closest('di
 for (const id of ['aFeedback', 'mFeedback']) $(id).href = `mailto:jordigallensimo@gmail.com?subject=${encodeURIComponent('Cap de secció ' + VERSION)}`;
 // Al Safari, el que es desa en una pestanya es pot esborrar al cap de set dies sense obrir-la. A la pantalla d'inici, no.
 $('keepNote').hidden = inClaude || local || navigator.standalone !== false;
+// Un enllaç s'obre al navegador. Qui té l'app instal·lada a part hi ha d'escriure el codi: aquí se li diu.
+function linkNote() {
+  if (!S.linked) return; const how = `obre-la, toca «Tinc un codi» i escriu-hi ${nice(S.linked)}.`;
+  if (navigator.standalone === false) $('keepNote').textContent = `Si ja tens l'app a la pantalla d'inici, ${how} Si no, toca Compartir i «Afegeix a la pantalla d'inici».`;
+  else if (!local && /Android/.test(navigator.userAgent) && !matchMedia('(display-mode: fullscreen),(display-mode: standalone)').matches) { $('keepNote').textContent = `Si tens l'app d'Android instal·lada, ${how} Si no, la pots fer servir aquí mateix.`; $('keepNote').hidden = false; }
+}
 updates().catch(() => {});

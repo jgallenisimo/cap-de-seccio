@@ -1,4 +1,5 @@
 // Transport amb Firebase: Firestore (dades i partitura) i entrada anònima. Vegeu el contracte a transport.js.
+import { groupOf } from './invite.js';
 import { initializeApp } from '../vendor/firebase-app.js';
 import { initializeAuth, indexedDBLocalPersistence, signInAnonymously, connectAuthEmulator } from '../vendor/firebase-auth.js';
 import { getFirestore, connectFirestoreEmulator, doc, collection, getDoc, getDocsFromServer, getDocFromServer, setDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, enableNetwork, disableNetwork, Bytes } from '../vendor/firebase-firestore.js';
@@ -40,7 +41,7 @@ export class FirebaseTransport {
     try { await setDoc(this.at(code, 'leaders', this.uid), { pin }); return true; }
     catch (e) { if (e.code === 'permission-denied') return false; throw e; }
   }
-  // La llista d'assajos és a part, sota un grup: només la veu qui en té l'enllaç. Un assaig hi surt quan ja té la partitura penjada.
+  // La llista d'assajos és a part, sota la invitació de la producció: només la veu qui la té. Un assaig hi surt quan ja té la partitura penjada.
   async patchSession(code, d) {
     if (!LISTED.some((k) => k in d) && !('pdf' in d)) return updateDoc(this.at(code), d);
     if (!this.groups.has(code)) await this.getSession(code);
@@ -49,7 +50,16 @@ export class FirebaseTransport {
     return b.commit();
   }
   async listAnns(code) { return (await getDocsFromServer(this.anns(code))).docs.map((x) => unpack(x.data())); }
-  rooms(fn) { return this.group ? onSnapshot(collection(this.fs, 'groups', this.group, 'rooms'), { includeMetadataChanges: true }, (q) => fn(q.docs.map((d) => ({ ...d.data(), code: d.id })), q.metadata.fromCache), () => {}) : (fn([]), () => {}); }
+  // Una llista per a cada invitació que té aquest dispositiu (codes). fn(files, de la memòria?, hi són totes?)
+  list(code) { return collection(this.fs, 'groups', groupOf(code), 'rooms'); }
+  rows(q, gc) { return q.docs.map((d) => ({ ...d.data(), code: d.id, gc })); }
+  async look(code) { return this.rows(await getDocsFromServer(this.list(code)), code); }
+  rooms(fn) {
+    const codes = this.codes || [], got = new Map(); if (!codes.length) { fn([], false, true); return () => {}; }
+    const put = (c, rows, cached) => { got.set(c, { rows, cached }); const l = [...got.values()]; fn(l.flatMap((x) => x.rows), l.some((x) => x.cached), l.length === codes.length); };
+    const stops = codes.map((c) => onSnapshot(this.list(c), { includeMetadataChanges: true }, (q) => put(c, this.rows(q, c), q.metadata.fromCache), () => put(c, got.get(c)?.rows || [], false)));
+    return () => stops.forEach((f) => f());
+  }
 
   // Sense xarxa, el SDK guarda l'escriptura i la promesa queda oberta: en reintentar es reaprofita la mateixa.
   once(key, fn) {
