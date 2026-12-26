@@ -39,7 +39,7 @@ export class HybridTransport {
   state(fn) { this.tell = fn; this.say(); }
   say() { this.tell?.(this.reach, this.cloudUp ? 'Connectat' : this.near.live && !this.near.serve ? 'Connectat sense internet' : this.near.live ? 'A punt, sense internet' : 'Sense connexió. Les partitures del dispositiu funcionen igualment.'); }
   set codes(l) { this.wanted = l; if (this.cloud) { this.cloud.codes = l; this.relist(); } } // les invitacions que té aquest dispositiu
-  look(code) { return this.cloud && this.cloudUp ? limit(this.cloud.look(code), 10000) : Promise.reject({ code: 'offline' }); }
+  look(code) { return this.cloud ? limit(this.cloud.look(code), 10000) : Promise.reject({ code: 'offline' }); }
 
   // --- la llista de produccions ---
   rooms(fn) {
@@ -50,7 +50,9 @@ export class HybridTransport {
   relist() {
     const l = this.listing; if (!l || !this.cloud) return; this.listening?.(); this.listening = null;
     if (!this.wanted?.length) { l.cloud = []; l.ready = true; return this.mix(l); }
-    this.listening = this.cloud.rooms((x, cached, whole) => { this.setCloud(!cached); if ((cached || !whole) && !x.length) return; l.cloud = x; l.ready ||= whole; this.mix(l); });
+    // En començar a escoltar, la primera resposta pot venir de la memòria encara que hi hagi internet: només compta si dura.
+    let lost; const stop = this.cloud.rooms((x, cached, whole) => { clearTimeout(lost); if (cached) lost = setTimeout(() => this.setCloud(false), 4000); else this.setCloud(true); if ((cached || !whole) && !x.length) return; l.cloud = x; l.ready ||= whole; this.mix(l); });
+    this.listening = () => { clearTimeout(lost); stop(); };
   }
   mix(l) {
     if (l !== this.listing || (!l.ready && !l.near.length)) return; const m = new Map(l.cloud.map((r) => [r.code, r]));

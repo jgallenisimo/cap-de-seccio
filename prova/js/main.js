@@ -17,7 +17,7 @@ import { demoPdf } from './demo.js';
 import { addCode, codeFor, codeOf, dropCode, groupOf, hasLeft, loadCodes, nice, openInvite, prodCode, rand } from './invite.js';
 
 const LINK = local ? site : inClaude ? document.querySelector('meta[name=app-link]').content : location.href.split('#')[0];
-const config = window.__firebase?.config || firebaseConfig; // les proves hi injecten l'emulador
+const config = window.__firebase ? window.__firebase.config : firebaseConfig; // les proves hi injecten l'emulador
 let online; // promesa: la connexió amb el servei
 
 async function connect() {
@@ -103,8 +103,9 @@ $('prodInvite').onclick = () => invite(prodNow());
 async function joinProd(code) {
   const tr = S.tr || await Promise.race([online, nap(12000)]);
   if (tr && !tr.groups) return toast('Encara no s\'hi pot entrar per internet. Entra a la wifi que ha creat l\'Android de la secció i la producció sortirà aquí sola.');
-  await addCode(code); let rows;
-  try { rows = await busy('Buscant la producció…', () => limit(tr.look(code), 12000)); } catch { return toast('Ara no hi ha internet. La producció sortirà aquí quan n\'hi hagi.'); }
+  // Es mira un sol cop; després queda apuntada i la llista s'actualitza sola.
+  let rows = null; await busy('Buscant la producció…', async () => { rows = tr && await limit(tr.look(code), 12000).catch(() => null); await addCode(code); });
+  if (!rows) { await addCode(code); return toast('Ara no hi ha internet. La producció sortirà aquí quan n\'hi hagi.'); }
   const r = rows.find((x) => !x.closed); if (!r) return toast('Amb aquest codi encara no hi ha cap partitura. Comprova que sigui el bo. Quan el cap n\'hi posi una, sortirà aquí sola.');
   if (!S.sec && r.sec) setMySec(r.sec);
   const p = await keepProd({ id: prodOf(r), name: roomName(r), sec: r.sec, by: r.by, gc: code });
