@@ -6,7 +6,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export const limit = (p, ms) => Promise.race([p, wait(ms).then(() => { throw { code: 'timeout' }; })]);
 
 // On es desa la capa pròpia i què s'ha fet amb cada marca del cap. La còpia de referència d'un assaig no es barreja mai amb la partitura del músic.
-export const keys = (s) => ({ ownKey: 'personal:' + (s.layer || s.hash), decKey: 'dec:' + s.code + (s.layer ? ':ref' : '') });
+export const keys = (s) => ({ ownKey: 'personal:' + (s.layer || s.hash), decKey: 'dec:' + s.code + (s.layer ? ':ref' : ''), studyKey: 'study:' + (s.layer || s.hash) });
 
 export class Session extends EventTarget {
   constructor(tr, code, info, my) {
@@ -16,6 +16,7 @@ export class Session extends EventTarget {
     this.overlay = new Map();  // canvis més nous que l'estat confirmat: id → {ann|null, until}
     this.shared = new Map();   // el que es veu = base + overlay
     this.personal = new Map();
+    this.study = new Map();    // passatges per treballar a casa (study.js)
     this.outbox = [];
     this.dec = {};             // què ha fet el músic amb cada anotació del cap: 'ok' acceptada, 'no' descartada, 'gone' acceptada i després esborrada pel cap
     this.peers = [];
@@ -73,13 +74,11 @@ export class Session extends EventTarget {
     this.tick = setInterval(() => this.expire(), 5000);
     this.kick = () => this.flush();
     addEventListener('online', this.kick);
-    this.tr.channel(this.code, this.meta(), on).then((ch) => { if (this.closed) ch.leave(); else this.ch = ch; });
+    if (!this.quiet) this.tr.channel(this.code, this.meta(), on).then((ch) => { if (this.closed) ch.leave(); else this.ch = ch; });
     this.flush();
   }
-  close() {
-    this.closed = true;
-    this.stop?.(); this.ch?.leave(); clearInterval(this.tick); clearTimeout(this.dropT); removeEventListener('online', this.kick);
-  }
+  detach() { this.stop?.(); this.stop = null; this.ch?.leave(); clearInterval(this.tick); clearTimeout(this.dropT); removeEventListener('online', this.kick); }
+  close() { this.closed = true; this.detach(); }
   saveInfo() { return store.set('info:' + this.code, { info: this.info, my: this.my, t: Date.now() }); }
 
   // --- capa compartida: recepció ---
@@ -186,6 +185,12 @@ export class Session extends EventTarget {
     Object.assign(this, keys(score));
     this.personal = new Map(((await store.get(this.ownKey)) || []).map((a) => [a.id, a]));
     this.dec = (this.code && await store.get(this.decKey)) || {};
+    this.study = new Map(((await store.get(this.studyKey)) || []).map((b) => [b.id, b]));
+  }
+  changeStudy(add, del) {
+    for (const b of del) this.study.delete(b.id);
+    for (const b of add) this.study.set(b.id, b);
+    return store.set(this.studyKey, [...this.study.values()]);
   }
   change(layer, add, del) {
     if (layer === 'shared') return this.queue([...del.map((a) => ({ id: a.id, ann: null })), ...add.map((a) => ({ id: a.id, ann: a }))]);

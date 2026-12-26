@@ -10,6 +10,7 @@ import { pickSection, secLong, secName, capOf } from './sections.js';
 import { initRooms, renderRooms, watchRooms, roomName, prodOf } from './rooms.js';
 import { initPedal, openPedal } from './pedal.js';
 import * as Concert from './concert.js';
+import * as Study from './study.js';
 import { keepAwake } from './awake.js';
 import { demoPdf } from './demo.js';
 
@@ -37,7 +38,7 @@ async function boot() {
   keepAwake(); navigator.storage?.persist?.().catch(() => {});
   $('who').value = (await store.get('name')) || '';
   await initTools(() => { R.annotate(!!T.tool); });
-  await initPedal(() => !!S.ses || !!S.concert, (a) => S.concert ? Concert.act[a]?.() : ({ next: () => R.go(S.page + 1), prev: () => R.go(S.page - 1), undo: R.undo, redo: R.redo, layers: toggleLayers, eraser: swapEraser, annotate: R.quick,
+  await initPedal(() => !!S.ses || !!S.concert || !!S.study, (a) => S.concert ? Concert.act[a]?.() : S.study ? Study.act[a]?.() : ({ next: () => R.go(S.page + 1), prev: () => R.go(S.page - 1), undo: R.undo, redo: R.redo, layers: toggleLayers, eraser: swapEraser, annotate: R.quick,
     accept: () => R.decide(S.ses.pending().filter((x) => S.ses.toLocal(x.page) === S.page), 'ok') })[a]?.());
   await loadLibrary(); await Concert.initConcerts({ quiet: () => watchRooms(), done: () => { renderLibrary(); watchRooms(); S.publish(); if (S.tr?.catchUp) catchUp(); } }); await Concert.resume(); S.sec = (await store.get('sec')) || null; mySec(); await renderLibrary(); initRooms({
     prod: async (p) => { if (!p.own) await keepProd({ id: p.id, name: p.name, sec: p.sec, by: p.by }); for (const s of lib.scores) if (s.code && s.prod !== p.id && p.list.some((r) => r.code === s.code)) { s.prod = p.id; const my = (await store.get('info:' + s.code))?.my; if (my?.role === 'cap') await keepProd({ id: p.id, lead: true, pin: my.pin }); } await saveScore(); openProd(p); },
@@ -122,16 +123,17 @@ async function start(score, buf, doc, saved) {
   address(score.code); watchRooms();
   await ses.open(); await R.openReader(); R.buttons();
 }
+S.visit = (n) => R.go(n, true); // des de l'estudi
 S.onPage = (n) => { S.score.page = n; saveScore(); };
 function address(code) { try { history.replaceState(history.state, '', code ? '#s-' + code.toLowerCase() : S.group && !inClaude && !local ? '#g-' + S.group : location.pathname + location.search); } catch { if (code) location.hash = 's-' + code.toLowerCase(); } }
 function leave() {
-  if (!S.ses) return;
+  if (!S.ses) return; const back = S.fromStudy; S.fromStudy = null; R.arm(false);
   S.ses.close(); S.ses = S.score = S.pdf = S.bytes = null; store.set('open', null); store.set('tow', null); address(null); choose(null);
-  document.body.classList.remove('quiet'); window.CapAndroid?.full?.(false); $('reader').hidden = true; $('reader').classList.remove('private'); $('home').hidden = false; renderLibrary(); watchRooms(); S.publish(); if (S.tr?.catchUp) catchUp();
+  document.body.classList.remove('quiet'); window.CapAndroid?.full?.(false); $('reader').hidden = true; $('reader').classList.remove('private'); $('home').hidden = false; renderLibrary(); watchRooms(); S.publish(); if (S.tr?.catchUp) catchUp(); if (back) Study.open(back.prod);
 }
 // El botó «enrere» d'Android tanca el diàleg o torna a la biblioteca, però no tanca l'app.
 try { history.pushState({ app: 1 }, ''); } catch { /* no permès */ }
-addEventListener('popstate', () => { const d = document.querySelector('dialog[open]'); if (S.concert) Concert.bar(true); else if (d) d.close(); else if (S.ses) leave(); else if (lib.filter) { lib.filter = null; renderLibrary(); } try { history.pushState({ app: 1 }, ''); } catch { /* no permès */ } });
+addEventListener('popstate', () => { const d = document.querySelector('dialog[open]'); if (S.concert) Concert.bar(true); else if (d) d.close(); else if (S.study) Study.close(); else if (S.ses) leave(); else if (lib.filter) { lib.filter = null; renderLibrary(); } try { history.pushState({ app: 1 }, ''); } catch { /* no permès */ } });
 
 /* ---------- Sessions compartides ---------- */
 // Crear una producció: només el nom, i després el cap hi afegeix les partitures que vol. Cada partitura compartida és una sessió:
@@ -327,6 +329,7 @@ function layersUi() { $('showMine').checked = S.show.mine; $('showShared').check
 function toggleLayers() { const v = !(S.show.mine || S.show.shared); S.show.mine = S.show.shared = v; layersUi(); R.paint(); R.chips(); }
 function openMenu() {
   const s = S.ses, on = !!s.code; $('mTitle').textContent = (S.score.sec ? S.score.sec + ' · ' : '') + S.score.title; $('mShare').hidden = on; $('mSes').hidden = !on;
+  const n = s.study.size; $('mStudy').textContent = n ? `Estudi: ${n === 1 ? '1 passatge' : n + ' passatges'}` : 'Estudi';
   $('mSec').hidden = on && !s.leader; $('mSec').textContent = 'Secció: ' + secLong(S.score.sec);
   if (on) {
     const own = s.leader ? R.ownMarks().length : 0, wait = s.pending().length;
@@ -349,6 +352,7 @@ $('menuBtn').onclick = openMenu; $('back').onclick = leave; $('share').onclick =
   const n = R.ownMarks().length, m = n ? await pickOne('Les teves anotacions', 'Ja n\'has fet en aquesta partitura.', [n === 1 ? 'Comparteix-la també' : `Comparteix també les ${n}`, 'Deixa-les privades']) : 1; if (m < 0) return;
   s.prod = list[i].id; await saveScore(); shareOne(s, list[i], m === 0);
 };
+$('mStudy').onclick = () => { $('menu').close(); Study.open(Study.HERE); };
 $('mExport').onclick = () => { $('menu').close(); openExport(S.score); };
 $('pedal').onclick = () => { $('menu').close(); openPedal(); };
 $('undo').onclick = R.undo; $('redo').onclick = R.redo;

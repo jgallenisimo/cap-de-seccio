@@ -6,6 +6,7 @@ import { keys } from './session.js';
 import { exportPdf } from './export.js';
 import { renderRooms, prodOf, roomName } from './rooms.js';
 import { renderConcerts } from './concert.js';
+import { renderStudy } from './study.js';
 
 export const lib = { scores: [], prods: [], filter: null };
 const save = () => Promise.all([store.set('scores', lib.scores), store.set('prods', lib.prods)]);
@@ -76,7 +77,7 @@ export async function renderLibrary() {
     if (name) out.push(el('h2', { textContent: name }));
     out.push(el('div', { className: 'cards' }, ...await Promise.all(list.map(card))));
   }
-  $('shelf').replaceChildren(...out); $('empty').hidden = !!out.length || !!p; renderConcerts(); renderRooms();
+  $('shelf').replaceChildren(...out); $('empty').hidden = !!out.length || !!p; renderConcerts(); renderStudy(); renderRooms();
 }
 async function card(s) {
   const src = await store.get('thumb:' + s.hash), ph = src ? null : el('div', { className: 'ph' });

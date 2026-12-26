@@ -24,7 +24,7 @@ const waiting = () => S.show.shared ? S.ses.pending().filter((a) => local('share
 
 /* ---------- Pàgina i zoom ---------- */
 export async function openReader() {
-  cache = new Map(); V.n = 0; hist.u = []; hist.r = []; act = nav = grab = tri = before = null; touches.clear();
+  arm(false); cache = new Map(); V.n = 0; hist.u = []; hist.r = []; act = nav = grab = tri = before = null; touches.clear();
   pins = (await store.get('pins:' + S.score.hash)) || {};
   await show();
   stage.focus({ preventScroll: true });
@@ -134,15 +134,46 @@ export function paint() {
     g.save(); g.beginPath(); g.rect(0, 0, V.W * V.s, V.H * V.s); g.clip();
     if (S.show.shared) stamp(g, capSolid().filter(hide));
     if (S.show.mine) stamp(g, mine().filter(hide));
+    if (S.show.mine) for (const b of passages()) if (!act?.boxes?.has(b.id)) frameOf(g, b);
     g.restore();
     const w = waiting(), held = grab?.held ? grab.ids : null;
     pend.hidden = !w.length;
     if (w.length) stamp(surface(pend, 1.5), held ? w.filter((a) => !held.has(a.id)) : w);
     const l = surface(live, 2);
     if (act?.ann) draw(l, act.ann, V.W * V.s, V.H * V.s);
+    if (act?.box) frameOf(l, act.box, true);
     if (held) { l.translate(grab.dx, grab.dy); l.globalAlpha = Math.hypot(grab.dx, grab.dy) > 35 ? .35 : 1; stamp(l, w.filter((a) => held.has(a.id))); }
   });
 }
+/* ---------- Passatges per a l'estudi (study.js) ---------- */
+const passages = () => [...S.ses.study.values()].filter((b) => b.page === S.page);
+const edges = (b) => [b.x0 / Q * V.W * V.s, b.y0 / Q * V.H * V.s, b.x1 / Q * V.W * V.s, b.y1 / Q * V.H * V.s];
+function frameOf(g, b, live) {
+  const [x0, y0, x1, y1] = edges(b); g.save(); g.strokeStyle = '#d92b1f'; g.lineWidth = 1.4; g.setLineDash([6, 4]);
+  if (live) { g.fillStyle = '#d92b1f14'; g.fillRect(x0, y0, x1 - x0, y1 - y0); }
+  g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.restore();
+}
+const onEdge = (b, x, y, r) => { const [x0, y0, x1, y1] = edges(b), out = x > x0 - r && x < x1 + r && y > y0 - r && y < y1 + r; return out && !(x > x0 + r && x < x1 - r && y > y0 + r && y < y1 - r); };
+// El triangle: el dit següent, en lloc de passar pàgina o escriure, obre un rectangle. Un toc sense arrossegar ho deixa córrer, i al cap d'una estona també.
+let armed = false, armT;
+export function arm(on) {
+  clearTimeout(armT); armed = on; $('mark').setAttribute('aria-pressed', on); $('hint').hidden = !on;
+  if (on) { S.news = false; chips(); bar(false); armT = setTimeout(function late() { act?.box ? armT = setTimeout(late, 4000) : arm(false); }, 15000); }
+}
+$('mark').onclick = () => arm(!armed);
+function stretch(e) {
+  const p = at(e), [x, y] = act.start, b = act.box, m = act.held ? 14 / V.s : 0, mx = m / V.W * Q, my = m / V.H * Q; // si el dit encara no s'ha mogut, un quadrat petit indica que ja es pot arrossegar
+  Object.assign(b, { x0: Math.min(x - mx, p[0]), y0: Math.min(y - my, p[1]), x1: Math.max(x + mx, p[0]), y1: Math.max(y + my, p[1]) });
+  if (Math.hypot(e.clientX - act.from0[0], e.clientY - act.from0[1]) > 20) Object.assign(b, { x0: Math.min(x, p[0]), y0: Math.min(y, p[1]), x1: Math.max(x, p[0]), y1: Math.max(y, p[1]) });
+  paint();
+}
+function capture() {
+  const { box } = act; act = null; arm(false); const [x0, y0, x1, y1] = edges(box); paint();
+  if (x1 - x0 < 30 || y1 - y0 < 16) return;
+  if (!S.show.mine) { S.show.mine = true; $('showMine').checked = true; }
+  navigator.vibrate?.(15); commit({ study: { add: [{ ...box, id: uid(), page: S.page, t: Date.now() }], del: [] } });
+}
+
 export function chips() {
   if (!S.ses) return;
   const out = [], all = S.ses.pending(), here = waiting().length;
@@ -164,6 +195,7 @@ function run(op, back) {
     const pub = op.send.map((a) => ({ ...a, page: S.ses.toRef(a.page) }));
     back ? (S.ses.change('shared', [], pub), S.ses.change('mine', op.send, [])) : (S.ses.change('mine', [], op.send), S.ses.change('shared', pub, []));
   }
+  if (op.study) S.ses.changeStudy(back ? op.study.del : op.study.add, back ? op.study.add : op.study.del);
   if (add.length || del.length) S.ses.change(op.layer, add, del);
   buttons(); paint(); chips();
 }
@@ -223,6 +255,10 @@ stage.addEventListener('pointerdown', (e) => {
   }
   if (touches.size > 1) return;
   const p = { ts: e.timeStamp, clientX: e.clientX, clientY: e.clientY, pointerId: e.pointerId, pointerType: e.pointerType, rubber: e.button === 5 || !!(e.buttons & 32) }; // rubber: l'extrem de goma del llapis electrònic
+  if (armed) {
+    $('hint').hidden = true; const start = at(p), mine = act = { id: p.pointerId, pen: p.pointerType === 'pen', t: 'box', start, from0: [p.clientX, p.clientY], box: { x0: start[0], y0: start[1], x1: start[0], y1: start[1] } };
+    setTimeout(() => { if (act === mine && !mine.moved) { mine.held = true; navigator.vibrate?.(12); stretch(p); } }, 260); return;
+  }
   const target = !p.rubber && T.tool !== 'eraser' && pick(waiting(), e, 22);
   if (target) {
     grab = { p, id: e.pointerId, t: e.timeStamp, dx: 0, dy: 0, ids: new Set(S.ses.pending().filter((a) => a.id === target.id || (target.g && a.g === target.g)).map((a) => a.id)) };
@@ -297,7 +333,7 @@ function begin(p) {
   const name = layer() === 'shared' ? 'shared' : 'mine', t = p.rubber ? 'eraser' : T.tool, [x, y] = at(p);
   if (!S.show[name]) { S.show[name] = true; $('showMine').checked = S.show.mine; $('showShared').checked = S.show.shared; }
   act = { id: p.pointerId, pen: p.pointerType === 'pen', t, y0: p.clientY };
-  if (t === 'eraser') { act.gone = new Map(); erase(p); return; }
+  if (t === 'eraser') { act.gone = new Map(); act.boxes = new Map(); erase(p); return; }
   if (t === 'symbol' || t === 'text') { // tocar un símbol ja posat l'agafa per moure'l
     const own = name === 'shared' ? capSolid() : mine(), hit = pick(own.filter((a) => ['symbol', 'text', 'custom'].includes(a.type)), p, 9);
     if (hit) { act.from = hit; act.off = [hit.x - x, hit.y - y]; act.ann = { ...hit, id: uid(), t: Date.now() }; return paint(); }
@@ -310,6 +346,7 @@ function begin(p) {
   paint();
 }
 function move(e) {
+  if (act.box) { act.moved = true; return stretch(e); }
   const a = act.ann;
   if (act.t === 'eraser') return erase(e);
   if (a.type === 'stroke') { const ev = e.getCoalescedEvents?.() || []; for (const c of ev.length ? ev : [e]) { const p = at(c), n = a.pts.length; if (p[0] !== a.pts[n - 2] || p[1] !== a.pts[n - 1]) a.pts.push(...p); } }
@@ -322,12 +359,14 @@ function move(e) {
 }
 function erase(e) {
   for (const a of layer() === 'shared' ? capSolid() : mine()) if (!act.gone.has(a.id)) { const [x, y] = pos(e); if (hits(a, x, y, Math.max(12, a.type === 'stroke' ? a.w * V.W * V.s / 2 : 0), V.W * V.s, V.H * V.s)) act.gone.set(a.id, a); }
+  if (S.show.mine) { const [x, y] = pos(e); for (const b of passages()) if (onEdge(b, x, y, 12)) act.boxes.set(b.id, b); }
   paint();
 }
 function cancel() { act = nav = grab = null; paint(); }
 function finish() {
-  const { ann: a, t, gone, from, moved } = act; act = null; paint();
-  if (t === 'eraser') { if (gone.size) commit({ del: [...gone.values()] }); return; }
+  if (act.box) return capture();
+  const { ann: a, t, gone, boxes, from, moved } = act; act = null; paint();
+  if (t === 'eraser') { if (gone.size || boxes.size) commit({ del: [...gone.values()], ...(boxes.size && { study: { add: [], del: [...boxes.values()] } }) }); return; }
   if (from) { if (moved && Math.hypot(a.x - from.x, a.y - from.y) > 15) commit({ add: [a], del: [from] }); return; }
   const long = a.pts && Math.hypot((a.pts.at(-2) - a.pts[0]) * V.W, (a.pts.at(-1) - a.pts[1]) * V.H) / Q * V.s;
   if (t === 'pen') {

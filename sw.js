@@ -1,6 +1,6 @@
 // Permet obrir l'app sense connexió. Primer la xarxa (sempre l'última versió); si no respon, la còpia desada.
-const C = 'cap-de-seccio-17';
-const FILES = ['./', 'css/app.css', 'manifest.webmanifest', 'icons/192.png', 'icons/icona.svg', 'css/jost.css', ...['main', 'ui', 'sections', 'tools', 'reader', 'library', 'concert', 'pedal', 'awake', 'store', 'transport', 'config', 'local', 'direct', 'hybrid', 'rooms', 'android', 'firebase', 'session', 'geometry', 'export', 'demo'].map((n) => `js/${n}.js`),
+const C = 'cap-de-seccio-18';
+const FILES = ['./', 'css/app.css', 'manifest.webmanifest', 'icons/192.png', 'icons/icona.svg', 'css/jost.css', ...['main', 'ui', 'sections', 'tools', 'reader', 'library', 'concert', 'study', 'pedal', 'awake', 'store', 'transport', 'config', 'local', 'direct', 'hybrid', 'rooms', 'android', 'firebase', 'session', 'geometry', 'export', 'demo'].map((n) => `js/${n}.js`),
   ...['pdf.min', 'pdf.worker.min', 'pdf-lib.min', 'qrcode', 'firebase-app', 'firebase-auth', 'firebase-firestore'].map((n) => `vendor/${n}.js`)];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(C).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((n) => n.startsWith('cap-de-seccio-') && n !== C).map((n) => caches.delete(n)))).then(() => self.clients.claim())));
