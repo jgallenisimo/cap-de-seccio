@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<title>Cap de secció 0.7 (prova)</title>
+<meta name="robots" content="noindex">
+<meta name="claude:search" content="Lector i anotador de partitures PDF per a seccions d'orquestra, amb biblioteca per produccions, llapis, símbols musicals i reguladors. El cap de secció comparteix les seves marques i cada músic les accepta o les descarta. Aspecte lila, negre i gris, germà de Purgatònic.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B0B0B">
+<meta name="app-link" content="https://claude.ai/artifact/HceWauvXRN1xwo7xYEsxbJ">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icona.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Prova 0.7">
+<link rel="stylesheet" href="css/jost.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="rescue" hidden></div>
+<main id="home">
+  <header class="top"><div class="brand"><img src="icons/icona.svg" alt=""><div><h1>Cap de secció</h1><p id="net" role="status">Connectant…</p></div><button id="mySec" class="btn line"></button><button id="appMenu" class="ic" aria-label="Menú" title="Menú"><svg viewBox="0 0 24 24"><circle class="f" cx="12" cy="5" r="2"/><circle class="f" cx="12" cy="12" r="2"/><circle class="f" cx="12" cy="19" r="2"/></svg></button></div>
+    <nav id="prods" aria-label="Produccions"></nav></header>
+  <div id="shelfBox"><p id="diskNote" class="warn" role="status" hidden></p><button id="update" class="btn line" hidden>Hi ha una versió nova: actualitza</button><p id="keepNote" class="warn" hidden>Afegeix l'app a la pantalla d'inici: toca Compartir i «Afegeix a la pantalla d'inici». Si no, el Safari pot esborrar les teves partitures.</p><section id="roomBox"><div class="head"><h2 id="roomsTitle">Produccions</h2><button id="joinOpen" class="txt">Tinc un codi</button></div><button id="pass" class="btn line" hidden>Passa l'enllaç a la secció</button>
+    <button id="secFirst" class="btn solid" hidden>Tria la teva secció per veure'n les produccions</button>
+    <div id="rooms"></div><p id="roomsNote" class="note" role="status"></p><div class="row"><button id="roomsAll" class="txt" hidden></button><button id="nearBtn" class="txt" hidden>Connecta't sense internet</button><button id="hostBtn" class="txt" hidden>Crea la wifi per a la secció</button></div></section><section id="conBox"><div class="head"><h2>Concerts</h2><button id="conNew" class="txt">Crea un concert</button></div><p id="conNote" class="note">Posa les partitures en l'ordre del programa i toca-les seguides, sense connexió ni avisos.</p><div id="cons"></div></section><div id="prodHead" class="head" hidden><h2 id="prodName"></h2><button id="prodOpts" class="txt">Opcions</button></div><p id="prodNote" class="note" hidden></p><button id="prodCon" class="btn line" hidden>Prepara el concert</button><section id="stuBox" hidden><div id="stuHead" class="head"><h2>Estudi</h2></div><div id="stuRows"></div></section><div id="shelf"></div><div id="more"></div>
+    <div id="empty" hidden><p>Encara no hi ha cap partitura aquí. Afegeix un PDF del dispositiu o comença amb una d'exemple.</p><button id="demo" class="btn line">Obre una partitura d'exemple</button></div></div>
+  <footer class="foot"><div class="acts"><button id="newOpen" class="btn line">Crea una producció</button><label class="btn solid" for="pdfNew" id="pdfLab">Afegeix PDF</label><input id="pdfNew" type="file" accept="application/pdf,.pdf" multiple class="sr"></div></footer>
+</main>
+
+<div id="reader" hidden>
+  <header id="bar">
+    <button id="back" class="ic"  aria-label="Torna a la biblioteca" title="Torna a la biblioteca"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button id="pageNo" aria-label="Ves a una pàgina">1/1</button>
+    <span id="status" role="status"></span><span class="grow"></span>
+    <button id="mode" role="switch" aria-checked="true" hidden><i class="on"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.200"/><path d="M2.500 19c.5-4 3-6 6.500-6s6 2 6.500 6M16 5.200a3.200 3.200 0 010 5.600M18 13.500c2 .8 3.200 2.700 3.500 5.500"/></svg></i><i class="off"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg></i><span></span></button>
+    <button id="news" aria-label="Marques noves del cap" title="Marques noves del cap" hidden></button>
+    <button id="tow" class="ic" aria-pressed="false" aria-label="A remolc" title="A remolc: un altre músic et passa la pàgina" hidden><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 006 .4l3-3a4 4 0 00-5.700-5.700l-1.500 1.500M14 10a4 4 0 00-6-.4l-3 3a4 4 0 005.700 5.700l1.500-1.500"/></svg></button>
+    <button id="undo" class="ic"  aria-label="Desfés" title="Desfés"><svg viewBox="0 0 24 24"><path d="M8 5L4 9l4 4M4 9h10a5 5 0 010 10h-4"/></svg></button><button id="redo" class="ic"  aria-label="Refés" title="Refés"><svg viewBox="0 0 24 24"><path d="M16 5l4 4-4 4M20 9H10a5 5 0 000 10h4"/></svg></button><button id="pin" class="ic" aria-pressed="false" aria-label="Fixa el zoom d'aquesta pàgina" title="Fixa el zoom d'aquesta pàgina"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="M14.500 14.500L20 20M10 7.500v5M7.500 10h5"/></svg></button><button id="eye" class="ic"  aria-label="Visibilitat d'anotacions" title="Visibilitat d'anotacions"><svg viewBox="0 0 24 24"><path d="M2.500 12C6 5.500 18 5.500 21.500 12 18 18.500 6 18.500 2.500 12z"/><circle cx="12" cy="12" r="2.800"/></svg></button><button id="mark" class="ic" aria-pressed="false" aria-label="Marca un passatge per a l'estudi" title="Marca un passatge per a l'estudi"><svg viewBox="0 0 24 24"><path d="M12 3.500L22 20.500H2z"/><path d="M12 10v4.500M12 17.300v.2"/></svg></button><button id="menuBtn" class="ic"  aria-label="Menú" title="Menú"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <button id="swap" class="ic" aria-pressed="false" aria-label="Canvia entre escriure i esborrar" title="Canvia entre escriure i esborrar" hidden><svg viewBox="0 0 24 24"><path d="M8 19l-4-4L14 5l6 6-8 8zM9 10l6 6M8 19h12"/></svg></button>
+    <button id="penBtn" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 20l1-5L16 4l4 4L9 19zM14 6l4 4"/></svg><span>Anota</span></button>
+  </header>
+  <div id="mini" aria-hidden="true"><i id="miniNew" hidden></i><i id="miniOff" hidden></i></div>
+  <div id="body">
+    <nav id="free" class="dock" hidden aria-label="Escriptura lliure">
+      <div class="set tools"><button id="prevPg" class="ic turn" aria-label="Pàgina anterior" title="Pàgina anterior"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><button class="ic" data-tool="pen" aria-label="Llapis" title="Llapis"><svg viewBox="0 0 24 24"><path d="M3 17c4-9 6-9 6-3s3 5 5 0 4-5 7-3"/></svg></button><button class="ic" data-tool="eraser" aria-label="Goma" title="Goma"><svg viewBox="0 0 24 24"><path d="M8 19l-4-4L14 5l6 6-8 8zM9 10l6 6M8 19h12"/></svg></button><button class="ic" data-tool="text" aria-label="Text" title="Text"><svg viewBox="0 0 24 24"><path d="M5 6h14M12 6v13"/></svg></button><button class="ic" data-tool="arrow" aria-label="Fletxa" title="Fletxa"><svg viewBox="0 0 24 24"><path d="M5 19L19 5M10 5h9v9"/></svg></button><button class="ic" data-tool="circle" aria-label="Cercle" title="Cercle"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="6.500"/></svg></button><button id="nextPg" class="ic turn" aria-label="Pàgina següent" title="Pàgina següent"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div>
+      <div class="set" id="colors" role="group" aria-label="Color"></div>
+      <label id="size"><span id="sizeDot" aria-hidden="true"><i></i></span><input type="range" id="sizeIn" min="0" max="100" step="1" aria-label="Gruix"><output id="sizeOut"></output></label>
+    </nav>
+    <div id="stage" tabindex="-1"><div id="sheet"></div><canvas id="detail"></canvas><canvas id="ink"></canvas><canvas id="pend"></canvas><canvas id="live"></canvas>
+      <div id="chips"></div><p id="hint" hidden>Arrossega el dit per marcar el passatge</p></div>
+    <nav id="music" class="dock" hidden aria-label="Escriptura musical"><div class="set" id="quick"></div></nav>
+  </div>
+</div>
+
+<div id="study" hidden>
+  <header><button id="stuBack" class="ic" aria-label="Tanca l'estudi" title="Tanca l'estudi"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="stuTitle"></h2></header>
+  <p id="stuNote" class="note"></p>
+  <div id="stuList"></div>
+</div>
+
+<div id="concert" hidden>
+  <div id="cStage" tabindex="-1"><div id="cSheet"></div></div>
+  <div id="cBar" hidden><button id="cOut" class="btn line">Surt</button><button id="cPrev" class="ic" aria-label="Partitura anterior" title="Partitura anterior"><svg viewBox="0 0 24 24"><path d="M18 6l-8 6 8 6zM6 6v12"/></svg></button><button id="cMenu" aria-label="Programa"><b id="cTitle"></b><small id="cPage"></small></button><button id="cNext" class="ic" aria-label="Partitura següent" title="Partitura següent"><svg viewBox="0 0 24 24"><path d="M6 6l8 6-8 6zM18 6v12"/></svg></button><button id="cTow" class="ic" aria-pressed="false" aria-label="A remolc" title="A remolc" hidden><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 006 .4l3-3a4 4 0 00-5.700-5.700l-1.500 1.500M14 10a4 4 0 00-6-.4l-3 3a4 4 0 005.700 5.700l1.500-1.500"/></svg></button></div>
+  <div id="cList" hidden></div>
+</div>
+
+<dialog id="conDlg"><div class="pane"><div class="head"><h2 id="conName"></h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><ol id="conList"></ol><button id="conAdd" class="btn line">Afegeix partitures</button><p id="conState" class="note" role="status"></p><button id="conGo" class="btn solid">Comença el concert</button><p class="note">Hi surten les teves anotacions i les del cap que no hagis descartat. Abans de sortir a l'escenari, activa «No molesteu» al dispositiu.</p><div class="row"><button id="conRename" class="btn line grow">Canvia el nom</button><button id="conDel" class="btn line danger">Elimina</button></div></div></dialog>
+<dialog id="conPick"><div class="pane"><div class="head"><h2>Afegeix partitures</h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><p id="conPickNote" class="note"></p><div id="conPickList"></div><button id="conPickGo" class="btn solid">Afegeix</button></div></dialog>
+<dialog id="palette" class=""><div class="pane"><div class="head"><h2>Més símbols</h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div id="symGrid" class="grid"></div><div id="wordGrid" class="grid words"></div><div class="head"><h3>Els meus símbols</h3><button id="customEdit" class="txt" hidden>Edita</button></div><div id="customGrid" class="grid"></div></div></dialog>
+<dialog id="drawDlg" class=""><div class="pane"><div class="head"><h2>Dibuixa un símbol</h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><canvas id="drawPad" width="600" height="600"></canvas><div class="row"><button id="drawClear" class="btn line">Esborra</button><button id="drawSave" class="btn solid grow">Desa com a icona</button></div></div></dialog>
+<dialog id="colorDlg" class=""><div class="pane"><div class="head"><h2>Color i gruix</h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div id="sizeSlot"></div><div id="colorGrid" class="grid"></div><label class="btn line" for="colorIn">Un altre color</label><input type="color" id="colorIn" class="sr" value="#1f5fd0"></div></dialog>
+<dialog id="eyeDlg" class=""><div class="pane"><div class="head"><h2>Visibilitat d'anotacions</h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><label class="switch"><input type="checkbox" id="showMine" checked><span>Les meves anotacions</span></label><label class="switch"><input type="checkbox" id="showShared" checked><span>Les del cap de secció</span></label></div></dialog>
+<dialog id="pageDlg" class=""><div class="pane"><div class="head"><h2>Pàgina</h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div id="pageGrid" class="grid"></div></div></dialog>
+<dialog id="pickDlg"><div class="pane"><div class="head"><h2 id="pickTitle"></h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><p id="pickNote" class="note"></p><div id="pickList" class="pane" style="padding:0"></div></div></dialog>
+<dialog id="secDlg"><div class="pane"><div class="head"><h2>Secció</h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div id="secList" class="pane" style="padding:0"></div></div></dialog>
+<dialog id="nearDlg"><div class="pane"><div class="head"><h2>Sense internet</h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><p class="note">Entra a la wifi que ha creat l'Android de la secció. Aquesta app s'hi connecta sola, amb les teves partitures i anotacions.</p><p id="nearState" class="lab" role="status"></p><label class="f">Si no es connecta, escriu el número que surt a l'Android<input id="nearNo" type="text" inputmode="decimal" autocomplete="off" maxlength="15"></label><button id="nearGo" class="btn solid">Connecta</button></div></dialog>
+<dialog id="hostDlg"><div class="pane"><div class="head"><h2>Convida la secció</h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><p id="hostCount" class="lab"></p><div id="hostSteps" class="pane" style="padding:0"></div></div></dialog>
+<dialog id="newDlg"><form class="pane" method="dialog" id="newForm"><div class="head"><h2>Crea una producció</h2><button class="ic" type="button" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <label for="newName">Nom de la producció</label><input id="newName" autocomplete="off" maxlength="60" placeholder="Concert d'any nou">
+  <label class="switch"><input type="checkbox" id="newShared" checked><span>Comparteix-la amb la secció</span></label>
+  <div id="newMore" class="pane" style="padding:0">
+  <button id="newSec" type="button" class="btn line"></button>
+  <label class="switch" id="newMineRow"><input type="checkbox" id="newMine" checked><span id="newMineText"></span></label>
+  <label for="newBy">El teu nom</label><input id="newBy" autocomplete="off" maxlength="30"></div>
+  <button class="btn solid" id="newGo">Crea la producció</button><p id="newNote" class="note"></p></form></dialog>
+<dialog id="textDlg"><form class="pane" method="dialog"><label for="textIn">Text de l'anotació</label><textarea id="textIn" rows="2" maxlength="300"></textarea><div class="row"><button class="btn line" type="button" data-close>Cancel·la</button><button class="btn solid grow">Afegeix</button></div></form></dialog>
+<dialog id="askDlg"><form class="pane" method="dialog"><label for="askIn" id="askLab"></label><input id="askIn" autocomplete="off" maxlength="80"><div class="row"><button class="btn line" type="button" data-close>Cancel·la</button><button class="btn solid grow">D'acord</button></div></form></dialog>
+<dialog id="joinDlg"><form class="pane" method="dialog" id="joinForm"><h2 id="joinTitle"></h2><div id="joinList"></div><label for="code">Codi de la partitura</label><input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" placeholder="ABCDE"><label for="who">El teu nom (opcional)</label><input id="who" autocomplete="off" maxlength="30"><div class="row"><button class="btn line" type="button" data-close>Cancel·la</button><button class="btn solid grow" id="joinBtn">Entra</button></div></form></dialog>
+<dialog id="cardDlg" class=""><div class="pane"><div class="head"><h2><span id="cardTitle"></span></h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><button class="btn solid" id="cExport">Exporta o envia el PDF</button><button class="btn line" id="cRename">Canvia el nom</button><label for="cProd">Producció</label><select id="cProd"></select><button class="btn line danger" id="cDelete">Elimina de la biblioteca</button></div></dialog>
+<dialog id="exportDlg" class=""><div class="pane"><div class="head"><h2>Exporta el PDF</h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div id="expSet" class="radios"></div><button class="btn solid" id="expShare">Envia a una altra app</button><button class="btn line" id="expSave">Desa el PDF</button><p id="expNote" class="note"></p></div></dialog>
+<dialog id="menu" class="side"><div class="pane"><div class="head"><h2><span id="mTitle"></span></h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><p id="mDisk" class="warn" hidden></p><button id="mExport" class="btn solid">Exporta o envia el PDF</button>
+  <section id="mShare"><button id="share" class="btn line">Comparteix-la en una producció</button><button id="joinThis" class="btn line">Fes-la servir per a una partitura del cap</button><p class="note">Continues amb el teu PDF i les teves anotacions, i hi reps les del cap.</p></section>
+  <button id="mStudy" class="btn line"></button>
+  <button id="mEye" class="btn line">Visibilitat d'anotacions</button>
+  <section id="mSes"><p id="mNet" class="note"></p><button id="sendMine" class="btn line"></button><button id="acceptAll" class="btn line"></button><p id="mKind" class="note"></p><button id="change" class="btn line">Canvia de partitura</button><button id="invite" class="btn line">Convida la secció</button><p class="lab">Codi, per si cal</p><p id="mCode" class="code"></p><p class="note">La secció troba la producció a la seva llista. Es pot obrir la partitura encara que el cap no hi sigui.</p><button id="copyLink" class="btn line">Copia l'enllaç d'aquesta partitura</button><p id="mPin" class="note"></p><p class="lab">Connectats ara</p><ul id="peers"></ul>
+  <p class="lab">Pas de pàgina a remolc</p><div id="drvRow"><label for="drv">Qui passa la pàgina</label><select id="drv"></select><p class="note">Només mou la pàgina de qui s'hi hagi adherit.</p></div>
+  <label class="switch" id="followRow"><input type="checkbox" id="follow"><span id="followText"></span></label><button id="dropDrv" class="btn line">Deixa el pas de pàgina</button>
+  <button id="recover" class="btn line">Recupera les descartades</button>
+  </section>
+  <button id="mSec" class="btn line"></button>
+  <button id="pedal" class="btn line">Configura el pedal</button><div class="general"><a id="mFeedback" target="_blank" rel="noopener">Feedback pel desenvolupador</a><button id="mAbout">Quant a l'app</button></div></div></dialog>
+<dialog id="appDlg"><div class="pane"><div class="head"><h2>Menú</h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><button id="aPedal" class="btn line">Configura el pedal</button><div class="general"><a id="aFeedback" target="_blank" rel="noopener">Feedback pel desenvolupador</a><button id="aAbout">Quant a l'app</button></div></div></dialog>
+<dialog id="aboutDlg"><div class="pane"><div class="head"><h2>Cap de secció</h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><p id="aboutVersion" class="lab"></p><p>Llegeix les teves partitures i comparteix les anotacions amb tota la secció.</p><p>Gratuïta, sense anuncis ni comptes. Les teves partitures i les teves anotacions es queden al dispositiu. Només en surt el que comparteixes en una producció.</p><p>Feta per Jordi Gallén<br>jordigallensimo@gmail.com<br>Instagram: @jordigallensimo</p></div></dialog>
+<dialog id="pedalDlg" class=""><div class="pane"><div class="head"><h2>Pedal</h2><button class="ic" data-close aria-label="Tanca" title="Tanca"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><p class="note">Connecta el pedal per Bluetooth, toca una acció i prem el pedal que vols fer servir.</p><div id="pedalList"></div><button id="pedalReset" class="btn line">Torna als valors inicials</button></div></dialog>
+
+<input id="pdfJoin" type="file" accept="application/pdf,.pdf" class="sr" tabindex="-1" aria-hidden="true">
+<div id="toast" role="status" hidden><span></span><button hidden></button></div>
+<div id="busy" hidden><p></p><button class="btn line" hidden>Deixa-ho córrer</button></div>
+<script src="js/rescue.js"></script>
+<script src="vendor/pdf-lib.min.js" defer></script>
+<script>
+// iPad i iPhone: sense manifest, la icona de l'escriptori guarda l'adreça sencera, amb el grup de l'enllaç.
+if ('standalone' in navigator) document.querySelector('link[rel=manifest]')?.remove();
+// Navegador massa antic: es diu clar a la biblioteca en lloc de quedar-se «Connectant…».
+if (!Object.hasOwn || !window.structuredClone) document.getElementById('net').textContent = window.CapAndroid ? "Aquest Android té el component «Android System WebView» antic. Actualitza'l des de Play Store i torna a obrir l'app." : "Aquest navegador és massa antic. Actualitza'l i torna a obrir l'app.";
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
