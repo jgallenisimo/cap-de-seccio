@@ -4,6 +4,7 @@ import { $, S, el, uid, toast } from './ui.js';
 import { T, mm, color, choose, refresh } from './tools.js';
 import { Q, draw, hits, simplify } from './geometry.js';
 import { free } from './pages.js';
+import { copyOf } from './session.js';
 
 const stage = $('stage'), sheet = $('sheet');
 const ink = $('ink'), pend = $('pend'), live = $('live'), detail = $('detail');
@@ -216,11 +217,11 @@ export const acceptAll = () => decide(S.ses.pending(), 'ok');
 export const ownMarks = () => [...S.ses.personal.values()].filter((a) => !a.src);
 export function sendMine() { const send = ownMarks().sort(byTime); if (send.length) { commit({ send }); toast(send.length === 1 ? '1 anotació enviada a tothom.' : `${send.length} anotacions enviades a tothom.`, 'Desfés', undo); } }
 // Acceptar copia l'anotació a la capa pròpia; descartar només l'amaga en aquest dispositiu.
-const copyOf = (a) => ({ ...a, id: 'c' + a.id.slice(0, 39), src: a.id, page: S.ses.toLocal(a.page) });
-export function takeAll(ses) { const l = ses.pending(); ses.change('mine', l.map(copyOf), []); ses.decide(l.map((a) => a.id), 'ok'); }
+const mineOf = (a) => copyOf(a, S.ses.toLocal(a.page));
+export function takeAll(ses) { const l = ses.pending(); ses.change('mine', l.map(mineOf), []); ses.decide(l.map((a) => a.id), 'ok'); }
 export function decide(list, now) {
   if (!list.length) return;
-  const add = now === 'ok' ? list.map(copyOf) : [];
+  const add = now === 'ok' ? list.map(mineOf) : [];
   commit({ layer: 'mine', add, ids: list.map((a) => a.id), was: null, now });
   if (now === 'no') toast('Anotació descartada.', 'Desfés', undo);
 }
@@ -340,7 +341,7 @@ function begin(p) {
   if (t === 'eraser') { act.gone = new Map(); act.boxes = new Map(); erase(p); return; }
   if (t === 'symbol' || t === 'text') { // tocar un símbol ja posat l'agafa per moure'l
     const own = name === 'shared' ? capSolid() : mine(), hit = pick(own.filter((a) => ['symbol', 'text', 'custom'].includes(a.type)), p, 9);
-    if (hit) { act.from = hit; act.off = [hit.x - x, hit.y - y]; act.ann = { ...hit, id: uid(), t: Date.now() }; return paint(); }
+    if (hit) { act.from = hit; act.off = [hit.x - x, hit.y - y]; act.ann = { ...hit, id: name === 'shared' ? hit.id : uid(), t: Date.now() }; return paint(); }
   }
   if (t === 'pen') act.ann = make({ type: 'stroke', pts: [x, y] });
   else if (t === 'arrow' || t === 'circle') act.ann = make({ type: t, pts: [x, y, x, y] });

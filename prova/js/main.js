@@ -375,14 +375,14 @@ function openMenu() {
     $('invite').hidden = !(window.CapAndroid || S.tr?.groups); $('copyLink').hidden = !$('invite').hidden;
     $('mCode').textContent = s.code; $('mPin').hidden = !s.leader; $('recover').hidden = s.leader;
     $('mPin').textContent = s.leader ? `Per continuar com a cap en un altre dispositiu, entra amb ${s.code}-${s.my.pin || s.info.pin}.` : '';
-    const n = [...s.shared.keys()].filter((k) => s.dec[k] === 'no').length; $('recover').disabled = !n; $('recover').textContent = n ? `Recupera les descartades (${n})` : 'Cap anotació descartada'; peers();
+    const n = s.refused.length; $('recover').disabled = !n; $('recover').textContent = n ? `Recupera les descartades (${n})` : 'Cap anotació descartada'; peers();
   }
   $('menu').showModal();
 }
 $('sendMine').onclick = () => { $('menu').close(); R.sendMine(); };
 $('acceptAll').onclick = () => { $('menu').close(); R.acceptAll(); };
 $('mEye').onclick = () => { $('menu').close(); layersUi(); $('eyeDlg').showModal(); };
-$('recover').onclick = () => { const s = S.ses; s.decide([...s.shared.keys()].filter((k) => s.dec[k] === 'no'), null); $('menu').close(); R.paint(); R.chips(); };
+$('recover').onclick = () => { const s = S.ses; s.decide(s.refused, null); $('menu').close(); R.paint(); R.chips(); };
 $('menuBtn').onclick = openMenu; $('back').onclick = leave; $('share').onclick = async () => {
   $('menu').close(); const s = S.score, list = lib.prods.filter((p) => p.lead); if (!list.length) return create(s);
   const i = await pickOne('A quina producció?', '', [...list.map((p) => p.name), 'Una de nova…']); if (i < 0) return; if (i === list.length) return create(s);

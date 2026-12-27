@@ -3,7 +3,7 @@
 //
 //   getSession(code) → dades | null        createSession(code, dades, clau)      claim(code, clau) → bool      patchSession(code, dades)
 //   watch(code, {session, anns, error, online?}, còpia(), clau) → aturar()   (còpia i clau: només per refer l'assaig en un altre servidor)
-//   write(code, [{id, ann | null}]): desa (o esborra, si ann és null) un lot de marques; es pot repetir sense perill
+//   write(code, [{id, ann}]): desa un lot d'indicacions, també les esborrades (ann.del, vegeu merge.js); es pot repetir sense perill
 //   me: identificador d'aquest dispositiu, el mateix que surt a la llista de presents
 //   putPdf(code, hash, blob) → ref         getPdf(code, ref) → ArrayBuffer
 //   channel(code, meta, {ann, del, page, poke, peers, online}) → {emit(tema, dades), meta(meta), leave()}
@@ -30,7 +30,7 @@ export class ClaudeTransport {
   patchSession(code, d) { return this.doc(code).update(d); }
   async write(code, ops) {
     const todo = [...ops], col = this.anns(code);
-    const lane = async () => { for (let o; (o = todo.shift());) await (o.ann ? col.doc(o.id).set(o.ann) : col.doc(o.id).delete()); };
+    const lane = async () => { for (let o; (o = todo.shift());) await col.doc(o.id).set(o.ann); };
     await Promise.all(Array.from({ length: Math.min(6, ops.length) }, lane));
   }
   async listAnns(code) { return (await this.anns(code).get()).docs.map((d) => d.data()); }

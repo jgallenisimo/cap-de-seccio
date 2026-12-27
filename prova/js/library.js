@@ -3,6 +3,7 @@ import { $, S, el, uid, toast, busy, ask, pickOne, fail, inClaude } from './ui.j
 import * as store from './store.js';
 import { Book } from './pages.js';
 import { keys } from './session.js';
+import { alive, fate } from './merge.js';
 import { exportPdf } from './export.js';
 import { renderRooms, prodOf, roomName } from './rooms.js';
 import { renderConcerts } from './concert.js';
@@ -128,8 +129,8 @@ function options(s) {
 export async function marksOf(s) {
   const own = ((await store.get(keys(s).ownKey)) || []), dec = (s.code && await store.get(keys(s).decKey)) || {}, i = s.code && await store.get('info:' + s.code);
   const open = S.ses && S.score === s, leader = i?.my.role === 'cap';
-  const shared = open ? [...S.ses.shared.values()] : (s.code && (await store.get('shared:' + s.code))?.anns) || [];
-  return { own, leader, left: shared.filter((a) => leader || !dec[a.id]), cap: shared.filter((a) => dec[a.id] !== 'no') };
+  const shared = open ? [...S.ses.shared.values()] : (s.code && alive((await store.get('shared:' + s.code))?.anns || [])) || [];
+  return { own, leader, left: shared.filter((a) => leader || !fate(dec, a)), cap: shared.filter((a) => fate(dec, a) !== 'no') };
 }
 let job = 0, ready = null;
 const NAME = { all: ' (anotada)', mine: ' (meves)', cap: ' (cap de secció)', none: '' };

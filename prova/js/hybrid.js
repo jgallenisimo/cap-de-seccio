@@ -1,15 +1,15 @@
 // Els dos camins alhora: internet (Firebase) i un Android de la secció sense internet (local.js, i direct.js des d'una web https).
-// Una producció és la mateixa pels dos costats. Cada lot de marques del cap porta un número de revisió que només creix:
-//   - qui rep les marques només fa cas del camí que va més al dia, i una còpia endarrerida no pot esborrar res;
-//   - el cap posa al dia el camí que s'ha quedat enrere, comparant-lo amb la seva còpia. No hi ha cap cua a part que es pugui perdre.
+// Una producció és la mateixa pels dos costats. Les indicacions es fusionen una per una (merge.js), vinguin d'on vinguin i en l'ordre que sigui:
+//   - una còpia endarrerida no pot esborrar ni ressuscitar res;
+//   - el cap envia a cada camí les que hi falten o hi són antigues, comparant-lo amb la seva còpia. No hi ha cap cua a part que es pugui perdre.
 import * as store from './store.js';
 import { LocalTransport } from './local.js';
+import { newer, norm } from './merge.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const limit = (p, ms) => Promise.race([p, wait(ms).then(() => { throw { code: 'offline' }; })]);
 const any = (list) => Promise.any(list).catch((e) => { const l = e.errors || []; throw l.find((x) => x?.code && x.code !== 'offline') || l[0] || { code: 'offline' }; });
 const INFO = ['name', 'title', 'sec', 'by', 'closed', 'prod', 'drv', 'ir'];
-const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
 export class HybridTransport {
   static async connect({ cloud, serve, direct }) {
@@ -109,7 +109,7 @@ export class HybridTransport {
 
   watch(code, on, copy, pin) {
     const h = this.room = { code, on, copy, pin, chans: {} }; if (pin) this.pins.set(code, pin);
-    h.start = store.get('shared:' + code).then((c) => { h.rev ??= c?.rev || 0; if (c?.rev) h.list = c.anns; });
+    h.start = store.get('shared:' + code).then((c) => { h.rev ??= c?.rev || 0; });
     h.stopNear = this.near.watch(code, {
       session: (d) => this.info(h, d), online: (v) => { h.near = v; this.up(h); }, hold: (v) => { h.held = v; this.up(h); }, error() {},
       anns: (list, cached, rev) => this.accept(h, list, rev),
@@ -121,10 +121,9 @@ export class HybridTransport {
   // Una dada antiga d'un camí endarrerit no fa tornar enrere el que ja se sap per l'altre.
   info(h, d) { if (h.closed) return; if ((d.ir || 0) < (h.ir || 0)) { const { page, pt } = d; return h.on.session({ page, pt }); } h.ir = d.ir || 0; const { rev, ...x } = d; if (typeof x.pdf !== 'object' && typeof h.pdf === 'object') x.pdf = h.pdf; h.pdf = x.pdf; h.on.session(x); }
   accept(h, list, rev = 0) {
-    if (h.closed || rev < (h.rev || 0)) return false; h.rev = rev; h.list = list; const n = this.near.room; if (n?.code === h.code) n.rev = rev; h.on.anns(list, false, rev);
+    if (h.closed) return; h.on.anns(list, false, rev); h.rev = Math.max(h.rev || 0, rev); const n = this.near.room; if (n?.code === h.code) n.rev = h.rev;
     // El cap refresca l'Android que s'hagi quedat enrere.
-    if (h.pin) { clearTimeout(h.lag); h.lag = setTimeout(() => { if (!h.closed && this.near.live && n?.map && n.srv < h.rev) this.near.enter(); }, 1500); }
-    return true;
+    if (h.pin) { clearTimeout(h.lag); h.lag = setTimeout(() => { if (h.closed || !this.near.live || !n?.map) return; n.srv < h.rev ? this.near.enter() : this.near.push(n); }, 1500); }
   }
   async joinCloud(h) {
     await h.start; if (h.closed || h.stopCloud) return;
@@ -138,21 +137,19 @@ export class HybridTransport {
   }
   // El cap deixa la còpia d'internet igual que la seva: hi crea la producció si es va fer sense connexió, hi envia les marques que hi falten i la partitura.
   settle(h) {
-    if (!h.pin || !h.cloudUp || !h.seen || h.settling || h.flying || h.closed) return; const { doc, rev } = h.seen, info = h.copy().info;
-    const behind = !doc || rev < h.rev || (doc.ir || 0) < (h.ir || 0) || (doc.pt || 0) < (info.pt || 0) || (!doc.pdf || typeof doc.pdf !== 'object');
+    if (!h.pin || !h.cloudUp || !h.seen || h.settling || h.flying || h.closed) return; const { doc, rev, list } = h.seen, { info, anns } = h.copy(), ops = newer(anns, (list || []).map(norm).filter(Boolean));
+    const behind = !doc || ops.length || (doc.ir || 0) < (h.ir || 0) || (doc.pt || 0) < (info.pt || 0) || (!doc.pdf || typeof doc.pdf !== 'object');
     if (!behind && this.claimed.has(h.code)) { h.settled = true; return; }
-    const { list, seen } = h; h.seen = null;
-    h.settling = this.repair(h.code, h.pin, info, list || [], h.rev, seen, h.ir).then(() => { h.settled = true; }, (e) => { h.seen ||= seen; console.warn('posar al dia internet', e); }).finally(() => { h.settling = null; });
+    const { seen } = h; h.seen = null;
+    h.settling = this.repair(h.code, h.pin, info, ops, Math.max(h.rev, rev || 0), seen, h.ir).then(() => { h.settled = true; }, (e) => { h.seen ||= seen; console.warn('posar al dia internet', e); }).finally(() => { h.settling = null; });
   }
-  async repair(code, pin, info, anns, rev, { list, rev: at, doc }, ir = 0) {
+  async repair(code, pin, info, ops, rev, { doc }, ir = 0) {
     const c = this.cloud, ok = (p) => limit(p, 30000), mine = Object.fromEntries(INFO.filter((k) => k in info).map((k) => [k, info[k]]));
     if (!doc) { const { pdf, rev: _, ...x } = info; await ok(c.createSession(code, { ...x, pdf: null, ...(this.groupFor && { group: x.group || await this.groupFor(x) }) }, pin)); this.claimed.add(code); }
     else if (!this.claimed.has(code)) { if (!(await ok(c.claim(code, pin)))) throw new Error('clau'); this.claimed.add(code); }
-    if (rev > at) {
-      const there = new Map(list.map((a) => [a.id, a])), here = new Map(anns.map((a) => [a.id, a])), ops = [];
-      for (const [id, a] of here) if (!there.has(id) || !same(a, there.get(id))) ops.push({ id, ann: a }); for (const id of there.keys()) if (!here.has(id)) ops.push({ id, ann: null });
+    if (ops.length) {
       // La revisió va amb l'últim lot: fins aleshores, ningú no pren per bona una còpia a mitges.
-      for (let i = 0; i === 0 || i < ops.length; i += 200) await ok(c.write(code, ops.slice(i, i + 200), i + 200 >= ops.length ? rev : 0));
+      for (let i = 0; i < ops.length; i += 200) await ok(c.write(code, ops.slice(i, i + 200), i + 200 >= ops.length ? rev : 0));
     }
     const patch = {}; if (doc && ir > (doc.ir || 0)) Object.assign(patch, mine, { ir }); if (doc && (info.pt || 0) > (doc.pt || 0)) Object.assign(patch, { page: info.page, pt: info.pt }); if (Object.keys(patch).length) await ok(c.patchSession(code, patch));
     if (typeof doc?.pdf !== 'object' || !doc.pdf) { const buf = await store.get('pdf:' + info.hash); if (buf) await limit(c.putPdf(code, info.hash, new Blob([buf])), 180000).then((pdf) => c.patchSession(code, { pdf })); }
@@ -164,8 +161,10 @@ export class HybridTransport {
       for (const code of codes) {
         if (!this.cloudUp || !this.cloud || this.room?.code === code) continue; const saved = await store.get('info:' + code), my = saved?.my; if (my?.role !== 'cap' || !my.pin) continue;
         const c = await store.get('shared:' + code), rev = c?.rev || 0, at = await store.get('cloud:' + code); if (at !== undefined && at !== null && at >= rev && typeof saved.info.pdf === 'object') continue;
-        const doc = await limit(this.cloud.getSession(code), 10000), list = doc ? await limit(this.cloud.listAnns(code), 20000) : [];
-        if (!doc || (doc.rev || 0) <= rev) await this.repair(code, my.pin, saved.info, c?.anns || [], rev, { list, rev: doc?.rev || 0, doc }, saved.info.ir || 0);
+        const doc = await limit(this.cloud.getSession(code), 10000), list = (doc ? await limit(this.cloud.listAnns(code), 20000) : []).map(norm).filter(Boolean), there = new Set(list.map((a) => a.id));
+        // Una indicació antiga (sense versió) que internet no té, si internet va més al dia, és que s'hi va esborrar.
+        const mine = (c?.anns || []).filter((a) => a.n !== undefined || a.del || there.has(a.id) || !doc || (doc.rev || 0) <= rev);
+        await this.repair(code, my.pin, saved.info, newer(mine, list), Math.max(rev, doc?.rev || 0), { doc }, saved.info.ir || 0);
         const now = await limit(this.cloud.getSession(code), 10000); await store.set('cloud:' + code, Math.max(rev, now?.rev || 0)); if (now?.pdf && typeof now.pdf === 'object') { saved.info.pdf = now.pdf; await store.set('info:' + code, saved); }
       }
     } catch (e) { console.warn('posar al dia', e); } finally { this.catching = false; }

@@ -16,7 +16,7 @@
   }
   async function read(s) {
     cur = { s: s, n: s.page || 1, marks: [] };
-    try { var id = s.layer || s.hash, own = (await get('personal:' + id)) || [], dec = (s.code && await get('dec:' + s.code + (s.layer ? ':ref' : ''))) || {}, all = (s.code && await get('shared:' + s.code)) || {}; cur.marks = (all.anns || []).filter(function (a) { return !dec[a.id]; }).concat(own); } catch (e) { /* sense anotacions */ }
+    try { var id = s.layer || s.hash, own = (await get('personal:' + id)) || [], dec = (s.code && await get('dec:' + s.code + (s.layer ? ':ref' : ''))) || {}, all = (s.code && await get('shared:' + s.code)) || {}; var list = (all.anns || []).filter(function (a) { return !a.del; }), m = null; try { m = await import('./merge.js'); } catch (e) { /* sense saber quines han canviat */ } cur.marks = list.filter(function (a) { return m ? !m.fate(dec, a) : !dec[a.id]; }).concat(own); } catch (e) { /* sense anotacions */ }
     try { cur.geo = await import('./geometry.js'); } catch (e) { /* sense anotacions */ }
     show();
   }

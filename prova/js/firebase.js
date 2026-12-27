@@ -1,5 +1,6 @@
 // Transport amb Firebase: Firestore (dades i partitura) i entrada anònima. Vegeu el contracte a transport.js.
 import { groupOf } from './invite.js';
+import { newer, norm } from './merge.js';
 import { initializeApp } from '../vendor/firebase-app.js';
 import { initializeAuth, indexedDBLocalPersistence, signInAnonymously, connectAuthEmulator } from '../vendor/firebase-auth.js';
 import { getFirestore, connectFirestoreEmulator, doc, collection, getDoc, getDocsFromServer, getDocFromServer, setDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, enableNetwork, disableNetwork, Bytes } from '../vendor/firebase-firestore.js';
@@ -68,12 +69,20 @@ export class FirebaseTransport {
   }
   // rev: número de revisió de la capa compartida. Va en el mateix lot que les marques: així qui les rep sap si són més noves que les que té d'un altre camí.
   write(code, ops, rev) {
-    return this.once(code + ops.map((o) => o.id + (o.ann ? '+' : '-')).join(), () => {
-      const b = writeBatch(this.fs), col = this.anns(code);
-      for (const o of ops) o.ann ? b.set(doc(col, o.id), pack(o.ann)) : b.delete(doc(col, o.id));
-      if (rev) b.update(this.at(code), { rev });
-      return b.commit();
+    return this.once(code + ops.map((o) => [o.id, o.ann.n, o.ann.re, o.ann.del].join('.')).join(), async () => {
+      try { await this.put(code, ops, rev); } catch (e) {
+        if (e.code !== 'permission-denied') throw e;
+        // Les regles no deixen passar una versió antiga damunt d'una de nova. Es mira què hi ha i s'envia només el que encara mana; si res no ha canviat, és que no hi ha permís.
+        const left = newer(ops.map((o) => o.ann), (await this.listAnns(code)).map(norm).filter(Boolean)); if (left.length === ops.length) throw e;
+        if (left.length) await this.put(code, left, rev);
+      }
     });
+  }
+  put(code, ops, rev) {
+    const b = writeBatch(this.fs), col = this.anns(code);
+    for (const o of ops) b.set(doc(col, o.id), pack(o.ann));
+    if (rev) b.update(this.at(code), { rev });
+    return b.commit();
   }
   watch(code, on) {
     const live = { includeMetadataChanges: true };

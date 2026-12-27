@@ -6,6 +6,7 @@
 // Si l'aparell que fa de servidor canvia, el del cap torna a posar-hi l'assaig: porta el PDF, les marques i un número de revisió.
 import * as store from './store.js';
 import { uid } from './ui.js';
+import { newer, norm, tomb } from './merge.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -79,19 +80,25 @@ export class LocalTransport {
     if (m.ev === 'peers') r.lead = m.list.some((p) => p.role === 'cap' && p.id !== this.me);
     if (m.ev === 'peers') r.chan?.peers(m.list.map((p) => ({ me: p.id === this.me, id: p.id, name: String(p.name || ''), role: p.role, tow: !!p.tow })));
     if (m.ev === 'info') r.on.session(m.info);
-    if (m.ev === 'ops') { if (!r.map) return; for (const o of m.ops) o.ann ? r.map.set(o.id, o.ann) : r.map.delete(o.id); r.srv = m.rev; if (m.rev >= r.rev) { r.rev = m.rev; r.on.anns([...r.map.values()], false, m.rev); } }
+    if (m.ev === 'ops') { if (!r.map) return; for (const o of m.ops) r.map.set(o.id, o.ann || tomb(o.id, r.map.get(o.id), '')); r.srv = m.rev; r.rev = Math.max(r.rev, m.rev); r.on.anns([...r.map.values()], false, m.rev); }
     if (m.ev === 'full') this.full(r, m);
   }
   async full(r, m) {
-    const pin = this.pins.get(r.code); r.srv = m.rev;
-    if (!m.info || m.rev < r.rev) { // servidor nou, o un d'antic que ha tornat: mana la còpia més recent
+    const pin = this.pins.get(r.code), old = m.rev < r.rev; r.srv = m.rev; if (m.info) r.on.anns(m.anns, false, m.rev); // abans de res, es fusiona: també una còpia antiga pot portar indicacions que aquí no hi són
+    if (!m.info || old) { // servidor nou, o un d'antic que ha tornat: mana la còpia més recent
       r.map = null; if (!pin) r.on.hold?.(true); r.on.online?.(false);
       if (pin && r.copy) await this.restore(r, m, pin).catch((e) => console.warn('relleu', e)); // els músics esperen que el cap hi arribi
       return;
     }
     r.map = new Map(m.anns.map((a) => [a.id, a])); r.rev = m.rev;
-    r.on.hold?.(false); r.on.session(m.info); r.on.anns(m.anns, false, m.rev); r.on.online?.(true); r.chan?.online(true);
+    r.on.hold?.(false); r.on.session(m.info); r.on.online?.(true); r.chan?.online(true);
+    if (pin) this.push(r);
     if (pin && !r.checked) { r.checked = true; this.pdfThere(r).catch(() => { r.checked = false; }); }
+  }
+  // El cap envia al servidor el que ell té més nou.
+  push(r) {
+    if (!this.live || !r.map || !r.copy) return; const ops = newer(r.copy().anns, [...r.map.values()].map(norm).filter(Boolean));
+    if (ops.length) this.ask('write', { code: r.code, ops, t: r.rev }).catch(() => {});
   }
   async restore(r, m, pin) {
     const { info, anns } = r.copy();

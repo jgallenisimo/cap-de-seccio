@@ -1,7 +1,7 @@
 // Geometria única de les anotacions: la fan servir la pantalla (canvas) i l'exportació (PDF),
 // de manera que el que es veu és exactament el que s'exporta.
 //
-// Format d'una anotació (v1):
+// Format d'una anotació (v1); la versió, l'origen i l'esborrat de les compartides són a merge.js:
 //   { v, id, page, type, c, w, t, ... }
 //   page: pàgina de la partitura de referència (1..n)
 //   coordenades: enters 0..10000, relatius a l'amplada (x) i l'alçada (y) de la pàgina
