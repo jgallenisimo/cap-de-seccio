@@ -8,7 +8,6 @@ import { $, S, el, uid, toast, busy, ask, fail, all } from './ui.js';
 import { lib, marksOf } from './library.js';
 import { Book, decode, free } from './pages.js';
 import { draw } from './geometry.js';
-import { Session } from './session.js';
 import { missing } from './rooms.js';
 
 const VERSION = 1, MAXPX = 9e6; // píxels per pàgina: prou nítid per a qualsevol tauleta
@@ -155,7 +154,7 @@ function begin(c, i) {
   V = seen = null; sheet.replaceChildren(); go(i); bar(true); stage.focus({ preventScroll: true });
 }
 function end() {
-  if (!C) return; tow.on = false; towTo(); C = S.concert = null; seen = null; for (const k of [...ready.keys()]) drop(k); sheet.replaceChildren(); clearTimeout(barT); store.set('onstage', null);
+  if (!C) return; C = S.concert = null; seen = null; for (const k of [...ready.keys()]) drop(k); sheet.replaceChildren(); clearTimeout(barT); store.set('onstage', null);
   if (S.tr) S.tr.rest = false; $('concert').hidden = true; $('home').inert = false; window.CapAndroid?.full?.(false); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   hooks.done?.();
 }
@@ -165,10 +164,9 @@ function sheetOf(i) {
   if (!ready.has(i)) { const p = decode(C.deck[i].blob); p.catch(() => ready.delete(i)); ready.set(i, p); }
   return ready.get(i);
 }
-export function go(i, from) {
+export function go(i) {
   if (!C) return; i = Math.max(0, Math.min(C.deck.length - 1, i)); if (i === C.i) return;
-  const was = C.deck[C.i], d = C.deck[i]; C.i = i; store.set('onstage', { id: C.id, i, t: Date.now() }).catch(() => {}); show();
-  if (tow.on) try { was?.k === d.k ? lead() : towTo(was, from); } catch (e) { console.warn('remolc', e); }
+  C.i = i; store.set('onstage', { id: C.id, i, t: Date.now() }).catch(() => {}); show();
 }
 async function show() {
   const c = C, i = c.i; let cv; label();
@@ -192,15 +190,14 @@ new ResizeObserver(home).observe(stage);
 document.addEventListener('visibilitychange', () => { if (C && document.visibilityState === 'visible') { for (const k of [...ready.keys()]) drop(k); show(); } });
 
 const first = (k) => C.deck.findIndex((d) => d.k === k);
-export function piece(d) { if (!C) return; const k = Math.max(0, Math.min(C.pieces.length - 1, C.deck[C.i].k + d)); go(first(k), 'jump'); }
+export function piece(d) { if (!C) return; const k = Math.max(0, Math.min(C.pieces.length - 1, C.deck[C.i].k + d)); go(first(k)); }
 let hit = 0;
 export const act = { next: () => turn(1), prev: () => turn(-1), nextPiece: () => piece(1), prevPiece: () => piece(-1) };
-function turn(d) { const t = performance.now(); if (t - hit < 120) return; hit = t; tow.self = Date.now(); go(C.i + d); if (!$('cBar').hidden) bar(false); } // un pedal que rebota no passa dues pàgines
+function turn(d) { const t = performance.now(); if (t - hit < 120) return; hit = t; go(C.i + d); if (!$('cBar').hidden) bar(false); } // un pedal que rebota no passa dues pàgines
 
 function label() {
   const d = C.deck[C.i], p = C.pieces[d.k]; $('cTitle').textContent = p.title; $('cPage').textContent = `Partitura ${d.k + 1} de ${C.pieces.length} · pàgina ${d.n} de ${p.pages.length}`;
   $('cPrev').disabled = d.k === 0; $('cNext').disabled = d.k === C.pieces.length - 1;
-  const s = lib.scores.find((x) => x.id === p.id); $('cTow').hidden = !S.tr || !s?.code; $('cTow').setAttribute('aria-pressed', tow.on);
 }
 export function bar(on) {
   clearTimeout(barT); $('cBar').hidden = !on; unsure(); if (!on) $('cList').hidden = true; else { label(); barT = setTimeout(() => bar(false), window.__bar ?? 6000); }
@@ -210,7 +207,7 @@ $('cOut').onclick = () => { if ($('cOut').classList.contains('sure')) return end
 $('cPrev').onclick = () => { piece(-1); bar(true); }; $('cNext').onclick = () => { piece(1); bar(true); };
 $('cMenu').onclick = () => {
   const open = $('cList').hidden; bar(true); $('cList').hidden = !open; if (!open) return;
-  $('cList').replaceChildren(...C.pieces.map((p, k) => { const b = el('button', { textContent: `${k + 1}. ${p.title}`, onclick: () => { go(first(k), 'jump'); bar(false); } }); if (k === C.deck[C.i].k) b.setAttribute('aria-current', 'true'); return b; })); $('cList').querySelector('[aria-current]').scrollIntoView({ block: 'center' });
+  $('cList').replaceChildren(...C.pieces.map((p, k) => { const b = el('button', { textContent: `${k + 1}. ${p.title}`, onclick: () => { go(first(k)); bar(false); } }); if (k === C.deck[C.i].k) b.setAttribute('aria-current', 'true'); return b; })); $('cList').querySelector('[aria-current]').scrollIntoView({ block: 'center' });
 };
 $('cList').addEventListener('scroll', () => { if (!$('cBar').hidden && !$('cList').hidden) { clearTimeout(barT); barT = setTimeout(() => bar(false), window.__bar ?? 6000); } });
 $('concert').addEventListener('click', (e) => { if (C && e.target.closest('button')) stage.focus({ preventScroll: true }); }); // el pedal no ha de tornar a prémer cap botó
@@ -230,30 +227,3 @@ const lift = (e) => {
 };
 stage.addEventListener('pointerup', lift); stage.addEventListener('pointercancel', lift);
 
-/* ---------- A remolc, només si es demana ---------- */
-// Es fa servir la sessió de la partitura que sona. En acabar-la, qui passa la pàgina hi deixa «una més que l'última»: qui el segueix va a la següent del seu programa.
-// Qui va a remolc sempre pot passar la pàgina pel seu compte; el proper pas de qui la porta el torna a posar a lloc.
-const tow = { on: false, ses: null, turn: 0 };
-const here = () => C.deck[C.i];
-function lead() { const s = tow.ses; if (s?.driver) s.setPage(here().n); }
-function follow(s, live) {
-  if (!tow.on || tow.ses !== s || s.driver || !C || !tow.seen) return; if (live && s.stale(tow.self)) return; const n = s.leaderPage, d = here(), last = C.pieces[d.k].pages.length;
-  if (n > last) { if (live && d.k + 1 < C.pieces.length) go(first(d.k + 1), 'tow'); } else if (n >= 1 && n !== d.n) go(first(d.k) + n - 1, 'tow');
-}
-async function towTo(was, from) {
-  const id = ++tow.turn, old = tow.ses, stale = () => id !== tow.turn || !tow.on || !C; tow.ses = null; tow.seen = false;
-  try {
-    if (old?.driver && was && from !== 'jump' && C && here().k === was.k + 1) { old.setPage(C.pieces[was.k].pages.length + 1); for (let n = 0; old.turning && n < 15; n++) await new Promise((r) => setTimeout(r, 100)); }
-  } catch (e) { console.warn('remolc', e); }
-  old?.close(); if (stale()) return;
-  try {
-    const score = lib.scores.find((x) => x.id === C.pieces[here().k].id), saved = score?.code && await store.get('info:' + score.code); if (!saved || !S.tr || stale()) return;
-    const s = new Session(S.tr, score.code, saved.info, saved.my); s.tow = true; s.leaderPage = saved.info.page; await s.loadPersonal(score); if (stale()) return; tow.ses = s;
-    let up = false;
-    s.addEventListener('page', () => { if (s.driverHere) tow.seen = true; follow(s, true); });
-    s.addEventListener('peers', () => { if (s.driverHere && !tow.seen && tow.ses === s) { tow.seen = true; setTimeout(() => follow(s), 500); } });
-    s.addEventListener('status', () => { if (s.online && !up && tow.ses === s && C) lead(); up = s.online; });
-    await s.open(); if (!stale()) lead();
-  } catch (e) { console.warn('remolc', e); }
-}
-$('cTow').onclick = () => { tow.on = !tow.on; if (S.tr) S.tr.rest = !tow.on; towTo(); bar(true); };
