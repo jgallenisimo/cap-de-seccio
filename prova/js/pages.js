@@ -35,6 +35,7 @@ export class Book {
   // Tota feina amb el PDF té un límit de temps. A la primera fallada es torna a obrir amb un motor nou.
   async use(fn) {
     for (const ms of [8000, 45000]) {
+      this.buf ??= await this.load?.(); // l'estudi només va a buscar el PDF si li cal
       if (!this.buf) throw new Error('falta el PDF');
       const p = this.doc ??= openPdf(this.buf); let t;
       try { return await Promise.race([(async () => fn(await p))(), new Promise((_, no) => { t = setTimeout(() => no(new Error('el PDF no respon')), ms); })]); }
@@ -88,9 +89,9 @@ export function warm(scores, on) {
 // Neteja: imatges de partitures que ja no hi són i PDF eliminats fa més d'un mes. Les anotacions no s'esborren mai.
 export async function sweep(scores) {
   const live = new Set(scores.map((s) => s.hash)), trash = (await store.get('trash')) || [], due = trash.filter((x) => !live.has(x.hash) && Date.now() - x.t > 30 * 864e5);
-  for (const k of await store.keys()) { const [kind, hash] = String(k).split(':'); if ((kind === 'pic' || kind === 'pics') && !live.has(hash)) await store.del(k); }
+  for (const k of await store.keys()) { const [kind, hash] = String(k).split(':'); if (['pic', 'pics', 'sizes', 'tros'].includes(kind) && !live.has(hash)) await store.del(k); }
   for (const { hash } of due) { await store.del('pdf:' + hash); await store.del('thumb:' + hash); }
   const left = trash.filter((x) => !live.has(x.hash) && !due.includes(x)); if (left.length !== trash.length) await store.set('trash', left);
 }
 // El disc és ple: abans de deixar de desar una anotació, es llencen les imatges de les partitures que no són obertes.
-export const shedPics = (open) => store.whenFull(async () => { const hash = open(); for (const k of await store.keys()) if (/^pics?:/.test(k) && String(k).split(':')[1] !== hash) await store.del(k); });
+export const shedPics = (open) => store.whenFull(async () => { const hash = open(); for (const k of await store.keys()) if (/^(pics?|tros):/.test(k) && String(k).split(':')[1] !== hash) await store.del(k); });

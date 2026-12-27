@@ -6,7 +6,7 @@ import * as store from './store.js';
 import { $, S, el, toast, busy, fail } from './ui.js';
 import { lib, renderLibrary } from './library.js';
 import { paint as paintReader } from './reader.js';
-import { Book } from './pages.js';
+import { Book, decode, free } from './pages.js';
 import { archived } from './archive.js';
 import { draw, Q } from './geometry.js';
 import { Session, keys } from './session.js';
@@ -30,12 +30,12 @@ export function inOrder(list) {
 }
 // Partitures amb algun passatge, per produccions: [{id, name, list: [[partitura, quants]]}]. Les que no són de cap producció van juntes, al final.
 async function marked() {
-  const out = [], seen = new Set();
+  const out = [], seen = new Set(), n = new Map(await Promise.all([...new Set(lib.scores.map((s) => keys(s).studyKey))].map(async (k) => [k, (await store.get(k))?.length])));
   for (const p of [...lib.prods, { id: null, name: 'Sense producció' }]) {
     const list = [];
     for (const s of [...lib.scores].sort((a, b) => a.t - b.t)) { // sempre en el mateix ordre, encara que se n'obri una
       const k = keys(s).studyKey; if ((lib.prods.some((x) => x.id === s.prod) ? s.prod : null) !== p.id || seen.has(p.id + k)) continue; seen.add(p.id + k);
-      const n = (await store.get(k))?.length; if (n) list.push([s, n]);
+      if (n.get(k)) list.push([s, n.get(k)]);
     }
     if (list.length) out.push({ id: p.id, name: p.name, list });
   }
@@ -56,12 +56,12 @@ export async function open(prod) {
   const w = { here, prod, name: group?.name, items: [], rows: [], off: new AbortController(), live: null };
   try {
     await busy('Obrint l\'estudi…', async () => {
-      for (const s of here ? [S.score] : group.list.map(([x]) => x)) {
-        let ses = S.ses;
+      w.items = (await Promise.all((here ? [S.score] : group.list.map(([x]) => x)).map(async (s) => {
+        let ses = S.ses, doc = S.pdf;
         if (!here) { const saved = s.code && await store.get('info:' + s.code); ses = new Session(null, saved ? s.code : null, saved?.info || {}, saved?.my || {}); ses.quiet = true; await ses.loadPersonal(s); await ses.open(); }
-        const buf = here || await store.get('pdf:' + s.hash); if (!buf) { ses.close(); continue; }
-        w.items.push({ s, ses, doc: here ? S.pdf : new Book(s.hash, buf, s.pages) });
-      }
+        if (!here) { doc = new Book(s.hash, null, s.pages); doc.load = () => store.get('pdf:' + s.hash); try { await doc.count(); } catch (e) { console.warn('estudi', s.title, e); ses.close(); doc.close(); return null; } }
+        return { s, ses, doc, sizes: (await store.peek('sizes:' + s.hash)) || {} };
+      }))).filter(Boolean);
     });
   } catch (e) { drop(w); return fail(e, 'No s\'ha pogut obrir l\'estudi.'); }
   if (W) drop(W);
@@ -71,7 +71,7 @@ export async function open(prod) {
   const back = came && w.rows.find((r) => r.b.id === came); came = null; back ? back.box.scrollIntoView({ block: 'center' }) : body.scrollTop = 0;
   listen(w).catch((e) => console.warn('estudi', e));
 }
-function drop(w) { w.off.abort(); w.eye?.disconnect(); if (!w.here) for (const { ses, doc } of w.items) { ses.close(); doc.close(); } }
+function drop(w) { w.off.abort(); w.eye?.disconnect(); for (const r of w.rows) r.task?.cancel(); for (const x of sheets.values()) x.then(loose, () => {}); sheets.clear(); if (!w.here) for (const { ses, doc } of w.items) { ses.close(); doc.close(); } }
 export function close() {
   if (!W) return; const { here } = W; drop(W); W = null; S.study = false; $('study').hidden = true; body.replaceChildren(); $('toast').hidden = true;
   here ? paintReader() : renderLibrary();
@@ -90,16 +90,19 @@ async function listen(w) {
 function nearest(w, far) { const top = body.getBoundingClientRect().top, r = w.rows.find((x) => far.includes(x.it) && x.box.getBoundingClientRect().bottom > top + 40); return r?.it || w.live || far[0]; }
 
 /* ---------- Pintar ---------- */
+const shape = async (hash) => { const src = await store.peek('thumb:' + hash), i = new Image(); if (src) try { i.src = src; await i.decode(); return [i.naturalWidth, i.naturalHeight]; } catch { /* miniatura malmesa */ } return [210, 297]; };
 async function build() {
   const w = W, out = [], rows = [];
+  // La forma de cada pàgina: la que ja se sap o, el primer cop, la de la miniatura; en dibuixar-la es comprova (fits). Així la llista surt sense esperar cap pàgina.
+  await Promise.all(w.items.map(async (it) => { it.guess ??= Object.values(it.sizes)[0] || await shape(it.s.hash); })); if (W !== w) return;
   for (const it of w.items) {
     const list = inOrder(it.ses.study.values()).filter((b) => b.page <= it.doc.numPages); if (!list.length) continue;
     if (!w.here) out.push(el('h2', { textContent: it.s.title }));
     for (const b of list) {
-      const page = await it.doc.getPage(b.page), v = page.getViewport({ scale: 1 }), base = el('canvas'), top = el('canvas');
+      const [width, height] = it.sizes[b.page] || it.guess, base = el('canvas'), top = el('canvas');
       const crop = el('button', { className: 'crop', title: 'Obre\'l a la partitura', ariaLabel: `Obre a la partitura el passatge de la pàgina ${b.page}`, onclick: () => visit(r) }, base, top);
       const box = el('article', {}, crop, el('div', { className: 'head' }, el('span', { textContent: 'Pàgina ' + b.page }), el('button', { className: 'txt', textContent: 'Ja està treballat', onclick: () => done(r) })));
-      const r = { it, b, page, W: v.width, H: v.height, base, top, crop, box }; rows.push(r); out.push(box);
+      const r = { it, b, W: width, H: height, base, top, crop, box }; rows.push(r); out.push(box);
     }
   }
   if (W !== w) return;
@@ -119,13 +122,67 @@ function size() {
     r.crop.style.width = r.full * fw + 'px'; r.crop.style.height = r.full * k * fh + 'px';
   }
 }
-const blank = (r) => { r.task?.cancel(); r.task = null; r.done = 0; r.base.width = r.base.height = r.top.width = r.top.height = 0; };
+const blank = (r) => { r.task?.cancel(); r.task = null; r.done = 0; r.step = ''; r.base.width = r.base.height = r.top.width = r.top.height = 0; };
+// Les pàgines desades (pages.js), a punt per retallar-ne passatges. Només es tenen les últimes: a pantalla completa ocupen molt.
+const sheets = new Map(), HOLD = 4, loose = (x) => x.bitmap ? x.bitmap.close() : free(x);
+function sheet(it, n) {
+  const k = it.doc.hash + ':' + n; let x = sheets.get(k); sheets.delete(k); sheets.set(k, x ??= it.doc.make(n).then(async (p) => ({ ...await createImageBitmap(p.blob).then((b) => ({ el: b, bitmap: b }), () => decode(p.blob)), w: p.w, h: p.h }))); x.catch(() => sheets.delete(k));
+  while (sheets.size > HOLD) { const [old, y] = sheets.entries().next().value; sheets.delete(old); y.then((z) => setTimeout(loose, 1000, z), () => {}); } return x;
+}
+// Primer es retalla la imatge desada de la pàgina, que surt de seguida. Si el passatge es veu més gros que la imatge, després s'afina amb el PDF, d'un en un i sense que es noti.
+// El tros ja dibuixat es desa petit: les altres vegades surt a l'instant, sense tocar la pàgina sencera ni el PDF. Les anotacions no hi van mai: es pinten a part, sempre les d'ara.
+const slot = (r) => `tros:${r.it.doc.hash}:${r.b.id}`;
+const keep = (r, full) => { if (r.it.doc.hash) r.base.toBlob(async (b) => b && store.cache(slot(r), { full, data: await b.arrayBuffer() }), 'image/jpeg', .92); };
+// La pàgina no tenia la forma que es pensava: es corregeix, i es recorda. Diu si ja estava bé.
+function fits(r, w, h) {
+  const { it, b } = r, was = it.sizes[b.page]; if (!was || was[0] !== w || was[1] !== h) { it.sizes[b.page] = [w, h]; if (it.s.hash) store.cache('sizes:' + it.s.hash, { ...it.sizes }); }
+  if (Math.abs(h / w / (r.H / r.W) - 1) < .004) return true;
+  for (const x of W?.rows || []) if (x.it === it && x.b.page === b.page) { x.W = w; x.H = h; } size(); for (const x of W.rows) if (x.seen) render(x); return false;
+}
 async function render(r) {
   const d = Math.min(devicePixelRatio || 1, 2), full = r.full * d; if (r.done === full) return; blank(r); r.done = full;
-  const c = r.base, k = r.H / r.W; c.width = r.top.width = Math.round(full * (r.b.x1 - r.b.x0) / Q); c.height = r.top.height = Math.round(full * k * (r.b.y1 - r.b.y0) / Q); ink(r);
-  const task = r.task = r.page.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: r.page.getViewport({ scale: full / r.W, offsetX: -r.b.x0 / Q * full, offsetY: -r.b.y0 / Q * full * k }) });
-  try { await task.promise; } catch (e) { if (r.task === task) { r.done = 0; console.warn('passatge', e); } }
+  const c = r.base, k = r.H / r.W, on = () => r.done === full && r.seen; c.width = r.top.width = Math.round(full * (r.b.x1 - r.b.x0) / Q); c.height = r.top.height = Math.round(full * k * (r.b.y1 - r.b.y0) / Q); ink(r);
+  const g = c.getContext('2d', { alpha: false }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); r.step = 'imatge';
+  const got = await store.peek(slot(r)); if (!on()) return;
+  if (got?.data) try { const x = await decode(new Blob([got.data], { type: 'image/jpeg' })); if (!on()) return free(x); g.drawImage(x.el, 0, 0, c.width, c.height); free(x); r.step = got.full >= full * .98 ? '' : 'fi'; } catch (e) { console.warn('tros', e); }
+  if (r.step) work();
 }
+// La feina que queda es fa d'una en una, començant pel que hi ha a la pantalla: primer es retalla la imatge desada de cada pàgina i, quan ja es veuen tots,
+// els que surten més grossos que la imatge s'afinen amb el PDF; si mentrestant se n'ha d'ensenyar un altre, l'afinat s'espera. Si res d'això falla, es queda el que ja es veia.
+const working = {}, next = (step) => { const w = W, top = w && body.getBoundingClientRect(); return w ? w.rows.filter((r) => r.seen && r.done && r.step === step && !r.at).sort((a, b) => far(a, top) - far(b, top))[0] : null; };
+async function inTurn(step, fn, after) {
+  const many = step === 'imatge' ? 3 : 1; if ((working[step] || 0) >= many) return; working[step] = (working[step] || 0) + 1; if (many > 1) inTurn(step, fn, after);
+  try {
+    for (let r; (r = next(step));) {
+      const w = W, full = r.done; r.at = full;
+      try { await fn(r, full); } catch (e) { if (W === w) console.warn('passatge', e); if (r.done === full && r.step === step) r.step = after; } finally { r.at = 0; }
+      await wait(0);
+    }
+  } finally { working[step]--; }
+}
+async function work() {
+  for (const r of W?.rows || []) if (r.task && r.step === 'fi' && next('imatge')) r.task.cancel(); // l'afinat ja es reprendrà
+  await inTurn('imatge', cut, 'fi'); await wait(300); if (!working.imatge && !next('imatge')) inTurn('fi', async (r, full) => { while (next('imatge') || working.imatge) await wait(100); if (r.seen && r.done === full) await refine(r, full); }, '');
+}
+async function cut(r, full) {
+  if (!await r.it.doc.pic(r.b.page)) return refine(r, full); // partitura acabada d'afegir, encara sense imatges: només es dibuixa el tros
+  const { el: pic, w, h } = await sheet(r.it, r.b.page); if (r.done !== full || !fits(r, w, h)) return;
+  const c = r.base, g = c.getContext('2d'), k = r.H / r.W, wide = pic.width || pic.naturalWidth, high = pic.height || pic.naturalHeight; if (!wide) throw new Error('imatge buida');
+  g.imageSmoothingQuality = 'high'; g.drawImage(pic, r.b.x0 / Q * wide, r.b.y0 / Q * high, c.width / full * wide, c.height / (full * k) * high, 0, 0, c.width, c.height);
+  r.step = full > wide * 1.1 ? 'fi' : ''; keep(r, r.step ? wide : full);
+}
+async function refine(r, full) {
+  const c = el('canvas', { width: r.base.width, height: r.base.height }), k = r.H / r.W;
+  try {
+    await r.it.doc.use(async (doc) => {
+      const page = await doc.getPage(r.b.page), v = page.getViewport({ scale: 1 }); if (r.done !== full || !fits(r, v.width, v.height)) return;
+      const task = r.task = page.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: page.getViewport({ scale: full / v.width, offsetX: -r.b.x0 / Q * full, offsetY: -r.b.y0 / Q * full * k }) });
+      await task.promise.catch((e) => { if (e?.name !== 'RenderingCancelledException') throw e; task.stopped = true; }); if (r.task === task) r.task = null; if (r.done !== full || task.stopped) return;
+      r.step = ''; r.base.getContext('2d').drawImage(c, 0, 0); keep(r, full);
+    });
+  } finally { c.width = c.height = 0; }
+}
+const far = (r, box) => { const b = r.box.getBoundingClientRect(); return Math.max(0, box.top - b.bottom, b.top - box.bottom); }; // els de la pantalla, primer
 // Totes les marques que valen ara: les del cap que no s'han descartat i les pròpies.
 function ink(r) {
   if (!r.done) return; const { ses } = r.it, g = r.top.getContext('2d'), full = r.done, k = r.H / r.W, t = (a, b) => a.t - b.t;
@@ -137,7 +194,7 @@ let late; new ResizeObserver(() => { clearTimeout(late); late = setTimeout(() =>
 
 /* ---------- Accions ---------- */
 async function done(r) {
-  const w = W, { it, b } = r; it.ses.changeStudy([], [b]); const at = body.scrollTop; await build(); body.scrollTop = at;
+  const w = W, { it, b } = r; store.del(slot(r)).catch(() => {}); it.ses.changeStudy([], [b]); const at = body.scrollTop; await build(); body.scrollTop = at;
   toast('Passatge tret de l\'estudi.', 'Desfés', async () => { it.ses.changeStudy([b], []); if (W === w) { await build(); body.scrollTop = at; } else if (S.ses) paintReader(); else renderStudy(); });
 }
 async function visit({ it, b }) {
