@@ -1,7 +1,7 @@
 // Cada producció té la seva invitació: un codi de 8 lletres i números, que és alhora el QR, l'enllaç (#p-…) i el que s'escriu a «Tinc un codi».
 // Qui el té veu aquella producció i cap altra. A Firestore és el nom de la llista (groups/PRODUCCIO-codi): no es pot endevinar ni llistar.
 import * as store from './store.js';
-import { $, S, toast } from './ui.js';
+import { $, S, sendLink } from './ui.js';
 import { lib, keepProd } from './library.js';
 import { watchRooms } from './rooms.js';
 
@@ -29,9 +29,7 @@ export async function codeFor(p) { if (!p.gc) await keepProd({ id: p.id, gc: ran
 export async function openInvite(p, link) {
   const code = await codeFor(p), url = link + '#p-' + code.toLowerCase(), { qr } = await import('./qr.js');
   $('invName').textContent = p.name; $('invCode').textContent = nice(code); $('invQr').replaceChildren(qr(url));
-  $('invSend').onclick = async () => {
-    if (navigator.share && matchMedia('(pointer:coarse)').matches) try { return await navigator.share({ title: 'Cap de secció', text: `${p.name}. Codi: ${nice(code)}`, url }); } catch (e) { if (e.name === 'AbortError') return; }
-    try { await navigator.clipboard.writeText(url); toast('Enllaç copiat.'); } catch { toast(url); }
-  };
+  const b = $('invSend'); clearTimeout(b.back); b.textContent = 'Envia l\'enllaç';
+  b.onclick = () => sendLink(b, 'Cap de secció', `${p.name}. Codi: ${nice(code)}`, url);
   $('inviteDlg').showModal();
 }

@@ -1,5 +1,5 @@
 import * as store from './store.js';
-import { $, S, el, uid, toast, busy, fail, ask, pickOne, inClaude } from './ui.js';
+import { $, S, el, uid, toast, busy, fail, ask, pickOne, inClaude, sendLink } from './ui.js';
 import { ClaudeTransport } from './transport.js';
 import { firebaseConfig, local, site, VERSION } from './config.js';
 import { Book, warm, sweep, shedPics } from './pages.js';
@@ -394,7 +394,7 @@ $('swap').onclick = swapEraser;
 $('eye').onclick = () => { layersUi(); $('eyeDlg').showModal(); };
 for (const [id, k] of [['showMine', 'mine'], ['showShared', 'shared']]) $(id).onchange = (e) => { S.show[k] = e.target.checked; layersUi(); R.paint(); R.chips(); };
 $('pageNo').onclick = () => { $('pageGrid').replaceChildren(...Array.from({ length: S.pdf.numPages }, (_, i) => { const b = el('button', { textContent: i + 1, onclick: () => { $('pageDlg').close(); R.go(i + 1); } }); if (i + 1 === S.page) b.setAttribute('aria-current', 'page'); return b; })); $('pageDlg').showModal(); };
-$('copyLink').onclick = async () => { const url = LINK + '#s-' + S.ses.code.toLowerCase(); try { await navigator.clipboard.writeText(url); toast('Enllaç copiat.'); } catch { toast(url); } };
+$('copyLink').onclick = () => sendLink($('copyLink'), 'Cap de secció', S.score.title, LINK + '#s-' + S.ses.code.toLowerCase());
 
 let joining = null; // la partitura oberta que es farà servir, si n'hi ha
 $('joinOpen').onclick = () => { joining = null; $('joinTitle').textContent = 'Entra amb un codi'; $('joinList').hidden = true; $('joinDlg').showModal(); };
@@ -428,7 +428,18 @@ async function updates() {
   if (reg.waiting) { ready(reg.waiting); if (fresh && performance.now() < 8000 && !S.ses && !S.concert && !S.study && !document.querySelector('dialog[open]') && !await store.peek('open')) fresh(); }
   reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') ready(w); }); });
 }
-$('update').onclick = () => fresh?.();
+$('update').onclick = () => fresh ? fresh() : newApk && (location.href = site + 'descarrega/');
+// L'app d'Android no s'actualitza sola: mira si a la web n'hi ha una de més nova i ho diu a la biblioteca, mai damunt de la partitura.
+let newApk = false, askedApk = 0;
+async function apkNews() {
+  if (!local || !window.CapAndroid || newApk || fresh || !navigator.onLine || document.visibilityState !== 'visible' || Date.now() - askedApk < 6 * 36e5) return; askedApk = Date.now();
+  try {
+    const r = await fetch(site + 'js/config.js', { cache: 'no-cache', signal: AbortSignal.timeout(10000) }), there = r.ok && /VERSION = '([\d.]+)'/.exec(await r.text())?.[1]; if (!there) return;
+    const [a, b] = [there, VERSION].map((v) => [0, 1, 2].reduce((n, i) => n * 1000 + (+v.split('.')[i] || 0), 0)); if (a <= b || fresh) return;
+    newApk = true; $('update').textContent = 'Hi ha una versió nova: baixa-la'; $('update').hidden = false;
+  } catch { askedApk = 0; }
+}
+document.addEventListener('visibilitychange', apkNews);
 $('appMenu').onclick = () => $('appDlg').showModal();
 $('aPedal').onclick = () => { $('appDlg').close(); openPedal(); };
 $('aboutVersion').textContent = 'Versió ' + VERSION;
@@ -443,3 +454,4 @@ function linkNote() {
   else if (!local && /Android/.test(navigator.userAgent) && !matchMedia('(display-mode: fullscreen),(display-mode: standalone)').matches) { $('keepNote').textContent = `Si tens l'app d'Android instal·lada, ${how} Si no, la pots fer servir aquí mateix.`; $('keepNote').hidden = false; }
 }
 updates().catch(() => {});
+setTimeout(apkNews, 3000);

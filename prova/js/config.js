@@ -1,4 +1,4 @@
-export const VERSION = '0.8.0';
+export const VERSION = '0.8.1';
 // Configuració pública del projecte Firebase (no és cap secret: la protecció són les regles de firestore.rules).
 export const firebaseConfig = {
   apiKey: 'AIzaSyB8MT2zTwLhGQSXVb0P_M1Ojkxt0HUhw9g', authDomain: 'cap-de-seccio.firebaseapp.com', projectId: 'cap-de-seccio',
