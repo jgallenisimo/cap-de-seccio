@@ -8,7 +8,7 @@ import { exportPdf } from './export.js';
 import { renderRooms, prodOf, roomName } from './rooms.js';
 import { renderConcerts } from './concert.js';
 import { renderStudy } from './study.js';
-import { active, archive, archived, noteOf, openArchive } from './archive.js';
+import { active, archive, archived, migrate, noteOf, openArchive } from './archive.js';
 
 export const lib = { scores: [], prods: [], filter: null };
 const save = () => Promise.all([store.set('scores', lib.scores), store.set('prods', lib.prods)]);
@@ -21,6 +21,7 @@ export async function loadLibrary() {
     const i = await store.get('info:' + r.code), hash = i && (i.my.hash || i.info.hash);
     if (hash && !lib.scores.some((s) => s.code === r.code)) lib.scores.push({ id: uid(), title: r.title, prod: null, hash, pages: i.info.pages, code: r.code, t: r.t || Date.now(), page: 1 });
   }
+  if (lib.prods.filter(migrate).length) await save();
   if (await store.get('recent')) { await save(); await store.set('recent', null); }
 }
 const thumb = (book) => book.use(async (doc) => {

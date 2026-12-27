@@ -5,8 +5,8 @@ import { initializeApp } from '../vendor/firebase-app.js';
 import { initializeAuth, indexedDBLocalPersistence, signInAnonymously, connectAuthEmulator } from '../vendor/firebase-auth.js';
 import { getFirestore, connectFirestoreEmulator, doc, collection, getDoc, getDocsFromServer, getDocFromServer, setDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, query, limit as first, enableNetwork, disableNetwork, Bytes } from '../vendor/firebase-firestore.js';
 
-const LISTED = ['name', 'title', 'sec', 'by', 't', 'closed', 'prod', 'arch'];
-const listed = (d) => Object.fromEntries(LISTED.filter((k) => k !== 'arch' || d.arch).map((k) => [k, d[k] ?? null]));
+const LISTED = ['name', 'title', 'sec', 'by', 't', 'closed', 'prod'];
+const listed = (d) => Object.fromEntries(LISTED.map((k) => [k, d[k] ?? null]));
 const PART = 900_000, MAX = 25e6;
 const BEAT = 5 * 60_000; // presència dels músics: poques escriptures per no gastar la quota gratuïta
 // El batec del cap: cada PACE, si hi ha algú més, i només quan tot el que ha fet ja és al servidor. Qui el rep sap que ho té tot; si en passen LATE sense cap, és que no està sincronitzat amb el cap.

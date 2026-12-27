@@ -112,8 +112,7 @@ async function joinProd(code) {
   const r = rows.find((x) => !x.closed); if (!r) return toast('Amb aquest codi encara no hi ha cap partitura. Comprova que sigui el bo. Quan el cap n\'hi posi una, sortirà aquí sola.');
   if (!S.sec && r.sec) setMySec(r.sec);
   const had = lib.prods.find((x) => x.id === prodOf(r))?.gc, p = await keepProd({ id: prodOf(r), name: roomName(r), sec: r.sec, by: r.by, gc: code });
-  Arch.syncArch(rows); if (had && had !== code) await dropCode(had);
-  if (Arch.archived(p) && !S.ses) toast('Aquesta producció és a l\'Arxiu.');
+  if (Arch.archived(p)) { p.away = null; await saveScore(); } Arch.syncLead(rows); if (had && had !== code) await dropCode(had);
   if (!S.ses) openProd(p); else if (joining) { $('joinDlg').showModal(); watchRooms(); } // des d'una partitura oberta: ara en surten les de la producció i es tria quina és
 }
 addEventListener('hashchange', () => { if (/^#(p|s)-/i.test(location.hash)) location.reload(); });
@@ -214,7 +213,7 @@ async function publish(s, p, buf) { going.add(s); try { return await share(s, p,
 async function share(s, p, buf) {
   const tr = S.tr, gc = tr.groups && await codeFor(p);
   let code; do code = rand(5); while (await limit(tr.getSession(code), 15000));
-  const info = { v: 1, prod: p.id, name: p.name, title: s.title, sec: p.sec, by: p.by || '', hash: s.hash, pdf: null, pages: s.pages, page: s.page || 1, t: Date.now(), ...(p.closed && { closed: true }), ...(p.arch && { arch: p.arch }), ...(gc && { group: groupOf(gc) }) };
+  const info = { v: 1, prod: p.id, name: p.name, title: s.title, sec: p.sec, by: p.by || '', hash: s.hash, pdf: null, pages: s.pages, page: s.page || 1, t: Date.now(), ...(p.closed && { closed: true }), ...(gc && { group: groupOf(gc) }) };
   await limit(tr.createSession(code, info, p.pin), 20000);
   info.pdf = await limit(tr.putPdf(code, s.hash, new Blob([buf], { type: 'application/pdf' })), 180000);
   await limit(tr.patchSession(code, { pdf: info.pdf }), 20000);
