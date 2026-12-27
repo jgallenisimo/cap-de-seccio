@@ -213,6 +213,7 @@ function run(op, back) {
   }
   if (op.pins) { pins = back ? op.pins.was : op.pins.now; store.set('pins:' + S.score.hash, { ...pins }); show().catch(() => {}); }
   if (op.study) S.ses.changeStudy(back ? op.study.del : op.study.add, back ? op.study.add : op.study.del);
+  if (op.own) S.ses.change('mine', back ? op.own : [], back ? [] : op.own); // el que la goma del cap ha tret de la capa pròpia
   if (add.length || del.length) S.ses.change(op.layer, add, del);
   buttons(); paint(); chips();
 }
@@ -409,7 +410,9 @@ function move(e) {
 const rubber = () => Math.max(8, T.size.eraser / 2 / V.mm * V.W * V.s); // radi de la goma, a la pantalla
 function erase(e) {
   const p = pos(e), r = rubber(), shared = layer() === 'shared'; act.at = p;
-  for (const a of !S.show[shared ? 'shared' : 'mine'] ? [] : shared ? capSolid() : mine()) if (!act.gone.has(a.id)) if (hits(a, ...p, r + (a.type === 'stroke' ? a.w * V.W * V.s / 2 : 0), V.W * V.s, V.H * V.s)) act.gone.set(a.id, a);
+  // Compartint, la goma del cap treu tot el que toca i es veu: també el que tenia només per a ell. En privat no toca mai el que és de tothom.
+  const seenBy = [...(shared && S.show.shared ? capSolid() : []), ...(S.show.mine ? mine() : [])];
+  for (const a of seenBy) if (!act.gone.has(a.id)) if (hits(a, ...p, r + (a.type === 'stroke' ? a.w * V.W * V.s / 2 : 0), V.W * V.s, V.H * V.s)) act.gone.set(a.id, a);
   if (S.show.mine) { for (const b of passages()) if (onEdge(b, ...p, 12)) act.boxes.set(b.id, b); }
   paint();
 }
@@ -417,7 +420,10 @@ function cancel() { act = nav = grab = null; paint(); }
 function finish() {
   if (act.box) return capture();
   const { ann: a, t, gone, boxes, from, moved } = act; act = null; paint();
-  if (t === 'eraser') { if (gone.size || boxes.size) commit({ del: [...gone.values()], ...(boxes.size && { study: { add: [], del: [...boxes.values()] } }) }); return; }
+  if (t === 'eraser') {
+    const all = [...gone.values()], pub = layer() === 'shared', own = pub ? all.filter((a) => !S.ses.shared.has(a.id)) : [];
+    if (gone.size || boxes.size) commit({ del: all.filter((a) => !own.includes(a)), ...(own.length && { own }), ...(boxes.size && { study: { add: [], del: [...boxes.values()] } }) }); return;
+  }
   if (from) { if (moved && Math.hypot(a.x - from.x, a.y - from.y) > 15) commit({ add: [a], del: [from] }); return; }
   const long = a.pts && Math.hypot((a.pts.at(-2) - a.pts[0]) * V.W, (a.pts.at(-1) - a.pts[1]) * V.H) / Q * V.s;
   if (t === 'pen') {
