@@ -78,7 +78,7 @@ export class LocalTransport {
     if (m.i) { const w = this.waiting.get(m.i); this.waiting.delete(m.i); return 'err' in m ? w?.no({ code: m.err }) : w?.ok(m.ok); }
     const r = this.room; if (!r || m.code !== r.code) return;
     if (m.ev === 'peers') r.lead = m.list.some((p) => p.role === 'cap' && p.id !== this.me);
-    if (m.ev === 'peers') r.chan?.peers(m.list.map((p) => ({ me: p.id === this.me, id: p.id, name: String(p.name || ''), role: p.role, tow: !!p.tow })));
+    if (m.ev === 'peers') r.chan?.peers(m.list.map((p) => ({ me: p.id === this.me, id: p.id, name: String(p.name || ''), role: p.role, tow: p.tow || null })));
     if (m.ev === 'info') r.on.session(m.info);
     if (m.ev === 'ops') { if (!r.map) return; for (const o of m.ops) r.map.set(o.id, o.ann || tomb(o.id, r.map.get(o.id), '')); r.srv = m.rev; r.rev = Math.max(r.rev, m.rev); r.on.anns([...r.map.values()], false, m.rev); }
     if (m.ev === 'full') this.full(r, m);

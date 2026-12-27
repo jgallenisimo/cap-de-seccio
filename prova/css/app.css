@@ -144,12 +144,11 @@ label,.lab{color:var(--dim)}label.btn{color:var(--ink)}label.solid{color:var(--o
 @media(min-width:621px){#mEye{display:none}}
 #mySec{min-height:44px;padding:0 14px;flex:none}
 #tow[aria-pressed=true]{background:var(--act);color:var(--on)}
-/* Al mòbil del cap no hi cap tot: el seu «a remolc» és al menú */
-@media(max-width:620px){#mode:not([hidden])+#tow{display:none}}
-#drvRow{display:grid;gap:6px}
+/* Al mòbil del cap no hi cap tot: el company de faristol és al menú */
+@media(max-width:900px){#mode:not([hidden])~#tow{display:none}}
 .secs{display:grid;grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:8px}.secs button{min-height:52px;padding:4px 10px;border:1px solid var(--edge);border-radius:12px;background:none;text-align:left;line-height:1.2}.secs b,.secs span{display:block}.secs b{margin-bottom:2px}.secs span{color:var(--dim);font-size:14px}.secs [aria-pressed=true]{background:var(--act)}.secs [aria-pressed=true]{color:var(--on)}.secs [aria-pressed=true] span{color:var(--on)}
 #news{min-width:34px;height:34px;margin:0 4px;padding:0 8px;border:0;border-radius:17px;background:var(--act);color:var(--on);font-weight:700;font-variant-numeric:tabular-nums;flex:none}
-#mNet:empty{display:none}#pageNo.drives{background:var(--act);color:var(--on);border-radius:12px}
+#mNet:empty{display:none}
 #tow.no{animation:no .5s}@keyframes no{25%,75%{background:var(--warn);color:var(--on)}}
 @media(max-width:620px){#news{margin:0 1px;min-width:32px;padding:0 5px}#news:not([hidden])~#redo{display:none}}
 #roomBox{margin-bottom:26px;max-width:720px}#roomBox .btn{width:100%}#roomBox .head{margin-bottom:8px}#pass{margin-bottom:12px}#roomBox .row{flex-wrap:wrap;gap:0 18px}#prodHead{margin-bottom:4px}#prodNote{margin:0 0 14px}#more{margin-top:18px;max-width:720px}#more h3{margin-bottom:8px}#roomsNote{margin:2px 0 8px}

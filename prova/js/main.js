@@ -132,7 +132,8 @@ async function start(score, buf, doc, saved) {
   S.ses?.close(); S.ses = null; choose(null); if (S.pdf !== book) S.pdf?.close();
   S.score = score; S.bytes = buf; S.pdf = book;
   const ses = S.ses = new Session(S.tr, score.code || null, saved?.info || { title: score.title }, saved?.my || { name: '' });
-  S.private = false; S.tow = ses.tow = !!score.code && (await store.peek('tow')) === score.code;
+  S.private = false; S.tow = false;
+  if (score.code) { const m = await store.peek('mate').catch(() => null); if (m && Date.now() - m.at < 432e5) { ses.mate = m; S.tow = true; } } // el company dura l'assaig, encara que es canviï de partitura; l'endemà, no
   // Si les anotacions no es poden llegir, la partitura s'obre igualment i es tornen a provar soles.
   const own = () => ses.loadPersonal(score).catch((e) => { console.warn('anotacions', e); setTimeout(() => S.ses === ses && own().then(() => { R.paint(); R.chips(); status(); }), 4000); });
   await own();
@@ -142,14 +143,13 @@ async function start(score, buf, doc, saved) {
   ses.addEventListener('shared', () => { R.paint(); R.chips(); });
   ses.addEventListener('status', () => { status(); later(); }); ses.addEventListener('peers', peers);
   ses.addEventListener('trouble', (e) => { if (e.detail?.code === 'permission-denied') { if (ses.leader) Arch.outdated(score.code); else ses.banned = true; } ses.problem = { quota_exceeded: 'No queda espai per desar més anotacions compartides.', 'resource-exhausted': 'S\'ha arribat al límit diari gratuït. Els canvis queden desats aquí i s\'enviaran més tard.', 'permission-denied': 'Aquest dispositiu ja no té permís de cap de secció. Torna a entrar amb la clau.' }[e.detail?.code] || 'La sincronització s\'ha aturat. Les teves anotacions són desades aquí.'; status(); });
-  ses.addEventListener('page', (e) => { if (S.tow && !ses.driver && !ses.stale(S.turned)) R.go(ses.toLocal(e.detail.page), true); });
+  ses.addEventListener('mate', (e) => { const { fan, left } = e.detail || {}; if (left) { S.tow = false; store.set('mate', null); say(`Passes tu la pàgina: ${tag(left)} ja no la passa per tu`); } else if (fan) say(ses.fan ? `${tag(ses.fan)} és el teu company de faristol` : 'Ja no tens company de faristol'); status(); peers(); R.chips(); });
+  ses.addEventListener('page', (e) => { if (S.tow && !ses.stale(S.turned)) R.go(ses.toLocal(e.detail.page), true); });
   ses.addEventListener('info', (e) => {
     if (e.detail.sec && ses.info.sec) { score.sec = ses.info.sec; saveScore(); }
-    if (e.detail.driver) drove(); else if (ses.info.drv?.id !== ses.drvSeen) { ses.drvSeen = ses.info.drv?.id; if (S.tow) say(`Passa la pàgina ${ses.driverName}`); }
     status(); peers();
   });
-  ses.leaderPage = saved?.info.page; ses.drvSeen = saved?.info.drv?.id;
-  S.page = (S.tow || ses.driver) && saved?.info.page ? ses.toLocal(saved.info.page) : score.page || 1;
+  S.page = score.page || 1; ses.turn = { page: ses.toRef(S.page), pt: Date.now() };
   $('home').hidden = true; $('reader').hidden = false; $('toast').hidden = true; R.bar(true); window.CapAndroid?.full?.(true);
   mode(false); status(); peers(); layersUi();
   store.set('open', score.id); lib.scores.sort((a, b) => (b === score) - (a === score)); saveScore();
@@ -163,7 +163,7 @@ S.onPage = (n) => { S.score.page = n; saveScore(); };
 function address(code) { try { history.replaceState(history.state, '', code ? '#s-' + code.toLowerCase() : S.linked ? '#p-' + S.linked.toLowerCase() : location.pathname + location.search); } catch { if (code) location.hash = 's-' + code.toLowerCase(); } }
 function leave() {
   if (!S.ses) return; const back = S.fromStudy; S.fromStudy = null; R.arm(false);
-  S.ses.close(); S.pdf?.close(); S.ses = S.score = S.pdf = S.bytes = null; store.set('open', null); store.set('tow', null); address(null); choose(null);
+  S.ses.close(); S.pdf?.close(); S.ses = S.score = S.pdf = S.bytes = null; store.set('open', null); address(null); choose(null);
   document.body.classList.remove('quiet'); window.CapAndroid?.full?.(false); $('reader').hidden = true; $('reader').classList.remove('private'); $('home').hidden = false; renderLibrary(); watchRooms(); S.publish(); if (S.tr?.catchUp) catchUp(); if (back) Study.open(back.prod); setTimeout(idleWork, 3000);
 }
 // El botó «enrere» d'Android tanca el diàleg o torna a la biblioteca, però no tanca l'app. Tocant, el mateix gest pot sortir sol en lliscar des de la vora:
@@ -302,62 +302,52 @@ let said = '', sayT;
 function say(text) { said = text; clearTimeout(sayT); sayT = setTimeout(() => { said = ''; status(); }, 6000); status(); }
 function status() {
   const s = S.ses; if (!s) return; const unread = !s.read && 'No es poden llegir les anotacions';
-  $('pageNo').classList.toggle('drives', !!s.info.drv && s.driver);
-  $('tow').hidden = !s.code || s.driver; $('tow').setAttribute('aria-pressed', S.tow);
+  $('tow').hidden = !s.code; $('tow').setAttribute('aria-pressed', S.tow || !!s.fan);
   $('mDisk').hidden = !unsaved; $('mDisk').textContent = $('diskNote').textContent;
   const bad = unread || unsaved, put = (state, word, text) => { $('status').className = state; $('status').replaceChildren(...(word ? [el('b', { textContent: word })] : []), ...(text ? [el('span', { textContent: text })] : [])); $('reader').classList.toggle('cut', state === 'off'); };
   if (!s.code) return put(bad ? 'bad' : '', '', bad || said || S.score.sec || '');
   // Tres estats, i «connectat» només quan s'ha comprovat (session.js, link).
-  const n = new Set(s.outbox.map((o) => o.id)).size, link = s.hold ? 'off' : s.link, towed = s.peers.filter((p) => p.tow && !p.me).length, own = s.dropped || s.failed || !s.online, sec = S.score.sec || '';
+  const n = new Set(s.outbox.map((o) => o.id)).size, link = s.hold ? 'off' : s.link, own = s.dropped || s.failed || !s.online, sec = S.score.sec || '';
   const word = { on: 'CONNECTAT', wait: 'CONNECTANT' }[link] || 'DESCONNECTAT', many = n ? `${n} per enviar` : '';
-  const text = s.problem && n ? 'No s\'envia' : s.hold ? 'Esperant el cap' : link === 'off' ? many || (own ? 'Sense connexió' : 'No arriba res del cap') : link === 'alone' ? 'El cap no hi és' : link === 'wait' ? many : said || (n ? 'Enviant…' : S.tow && !s.driver ? 'A remolc' : s.driver && towed ? `Passes la pàgina a ${towed}` : sec);
+  const text = s.problem && n ? 'No s\'envia' : s.hold ? 'Esperant el cap' : link === 'off' ? many || (own ? 'Sense connexió' : 'No arriba res del cap') : link === 'alone' ? 'El cap no hi és' : link === 'wait' ? many : said || (n ? 'Enviant…' : S.tow ? { here: `${tag(s.mate)} et passa la pàgina`, taken: `${tag(s.mate)} ja té company`, away: `${tag(s.mate)} no hi és` }[s.near || 'away'] : s.fan ? `Passes la pàgina a ${tag(s.fan)}` : sec);
   put(link, word, bad || text);
   $('mNet').textContent = s.banned ? 'Aquesta producció té una invitació nova i aquest dispositiu no la té. Tot el que ja tens continua aquí i ho pots fer servir; per rebre marques noves, demana-la al cap.' : (s.problem && n && s.problem) || (s.hold ? 'Aquest servidor encara no té la partitura. S\'hi posarà quan entri el cap; mentrestant tot el que tens continua aquí.' : link !== 'off' ? '' : own ? 'Sense connexió. Pots continuar tocant i anotant: tot s\'enviarà sol quan torni.' : 'Tu tens connexió, però fa estona que no arriba res del dispositiu del cap. Pots continuar tocant i anotant: les seves marques arribaran soles quan torni.');
 }
 S.say = say; S.onDemoted = () => { mode(false); layersUi(); peers(); status(); say('Ara el cap és un altre'); };
-const who = (p) => p.name || (p.role === 'cap' ? capOf(S.score.sec) : 'Músic').replace(/^./, (c) => c.toUpperCase());
+// Els músics sense nom surten amb dues lletres del seu dispositiu, les mateixes a tot arreu, per poder-los distingir.
+const mark = (id) => { let h = 7; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 'ABCDEFGHJKLMNPQRSTUVWXYZ'[h % 24] + (h % 8 + 2); };
+const tag = (p) => p.name || (p.role === 'cap' ? capOf(S.score.sec).replace(/^./, (c) => c.toUpperCase()) : p.id ? 'Músic ' + mark(p.id) : 'Músic');
 function peers() {
   const s = S.ses; if (!s) return;
-  const list = s.peers.length ? s.peers : [{ me: true, name: s.my.name, role: s.my.role }], drv = s.info.drv;
+  const list = s.peers.length ? s.peers : [{ me: true, name: s.my.name, role: s.my.role }];
   $('peers').replaceChildren(...list.map((p) => {
-    const drives = s.code && (drv ? p.id && p.id === drv.id : p.role === 'cap');
-    return el('li', { textContent: [who(p) + (p.role === 'cap' && p.name ? ` (${capOf(S.score.sec)})` : ''), p.me && 'tu', drives ? 'passa la pàgina' : p.tow && 'a remolc'].filter(Boolean).join(' · ') });
+    const pair = s.code && !p.me && (p.id === s.mate?.id || p.id === s.fan?.id);
+    return el('li', { textContent: [tag(p) + (p.role === 'cap' && p.name ? ` (${capOf(S.score.sec)})` : ''), p.me && 'tu', pair && 'company de faristol'].filter(Boolean).join(' · ') });
   }));
   if (s.code && s.online && !s.leader && !list.some((p) => p.role === 'cap')) $('peers').append(el('li', { className: 'note', textContent: 'El cap encara no hi és. Quan entri, rebràs les seves marques en directe.' }));
   turnUi(); status();
 }
 
-/* ---------- A remolc ---------- */
-S.setTow = (on) => {
-  const s = S.ses; S.tow = on && !!s.code; s.setTow(S.tow); store.set('tow', S.tow ? s.code : null);
-  if (S.tow && !s.driver) R.go(s.toLocal(s.leaderPage || 1), true);
-  say(S.tow ? `A remolc: passa la pàgina ${s.driverName}` : 'Passes tu la pàgina'); R.chips();
-};
-// Aquest dispositiu acaba de rebre, o de deixar, el pas de pàgina.
-function drove() {
-  const s = S.ses; s.drvSeen = s.info.drv?.id;
-  if (s.driver) { s.setPage(s.toRef(S.page)); say('Ara passes tu la pàgina'); }
-  else { say(`Passa la pàgina ${s.driverName}`); if (S.tow) R.go(s.toLocal(s.leaderPage || 1), true); }
+/* ---------- Companys de faristol ---------- */
+// Ho engega el dispositiu que vol que li passin la pàgina: a qui la passa no li canvia res, i qualsevol dels dos ho pot deixar amb un toc.
+function setMate(p) {
+  const s = S.ses, m = p && { id: p.id, name: p.name || '', role: p.role || '', at: Date.now() };
+  S.tow = !!m; store.set('mate', m); s.setMate(m); say(m ? `${tag(m)} et passa la pàgina` : 'Passes tu la pàgina'); R.chips(); peers();
 }
+async function pickMate() {
+  const s = S.ses, me = s.tr?.me, free = s.peers.filter((p) => !p.me && p.id && p.id !== me && !(p.tow?.fan && p.tow.fan !== me) && !(p.tow?.to && p.tow.to !== me));
+  if (!free.length) return say(s.peers.some((p) => !p.me) ? 'Tothom ja té company' : 'El teu company encara no hi és');
+  const self = s.peers.find((p) => p.me), n = await pickOne('Qui et passa la pàgina?', `Tria el teu company de faristol. Quan passi la pàgina, amb el pedal o amb el dit, també passarà aquí.${self ? ` En aquest dispositiu ets «${tag(self)}».` : ''}`, [...free.map(tag), 'Cancel·la']);
+  if (n >= 0 && n < free.length && S.ses === s) setMate(free[n]);
+}
+const mateTap = () => { const s = S.ses; if (S.tow) setMate(null); else if (s.fan) { s.dropFan(); say('Ja no tens company de faristol'); peers(); } else return pickMate(); };
 function turnUi() {
-  const s = S.ses, d = s.info.drv; if (!s.code) return;
-  $('drvRow').hidden = !s.leader; $('followRow').hidden = s.driver; $('dropDrv').hidden = s.leader || !s.driver;
-  $('follow').checked = S.tow; $('followText').textContent = `Ves a remolc: passa la pàgina ${s.driverName}`;
-  if (s.leader && document.activeElement !== $('drv')) {
-    const others = s.peers.filter((p) => !p.me && p.id && p.id !== s.tr?.me); let k = 0;
-    const list = others.map((p) => [p.id, p.name || (p.role === 'cap' ? who(p) : `Músic ${++k}`)]);
-    if (d && !list.some(([id]) => id === d.id)) list.push([d.id, (d.name || 'Assistent') + ' (no connectat)']);
-    $('drv').replaceChildren(el('option', { value: '', textContent: `Jo (${capOf(S.score.sec)})` }), ...list.map(([id, n]) => el('option', { value: id, textContent: n }))); $('drv').value = d?.id || '';
-  }
+  const s = S.ses; if (!s.code) return;
+  $('mMate').textContent = S.tow ? `Deixa de seguir ${tag(s.mate)}` : s.fan ? `Deixa de passar la pàgina a ${tag(s.fan)}` : 'Tria qui et passa la pàgina';
 }
-async function setDriver(drv) {
-  const s = S.ses;
-  try { await busy('Un moment…', () => s.setDriver(drv)); drove(); status(); peers(); } catch (e) { fail(e, 'No s\'ha pogut canviar qui passa la pàgina.'); turnUi(); }
-}
-$('drv').onchange = () => { const o = $('drv').selectedOptions[0], id = o.value; $('drv').blur(); setDriver(id ? { id, name: o.textContent.slice(0, 30) } : null); };
-$('dropDrv').onclick = () => setDriver(null);
+$('mMate').onclick = () => { $('menu').close(); mateTap(); };
+$('tow').onclick = mateTap;
 $('news').onclick = () => { S.news = !S.news; R.chips(); };
-$('tow').onclick = () => S.setTow(!S.tow);
 
 /* ---------- Secció ---------- */
 function mySec() { $('mySec').textContent = S.sec || 'Secció'; $('mySec').title = 'La teva secció: ' + secLong(S.sec); }
@@ -403,7 +393,6 @@ $('penBtn').onclick = R.quick;
 $('swap').onclick = swapEraser;
 $('eye').onclick = () => { layersUi(); $('eyeDlg').showModal(); };
 for (const [id, k] of [['showMine', 'mine'], ['showShared', 'shared']]) $(id).onchange = (e) => { S.show[k] = e.target.checked; layersUi(); R.paint(); R.chips(); };
-$('follow').onchange = (e) => S.setTow(e.target.checked);
 $('pageNo').onclick = () => { $('pageGrid').replaceChildren(...Array.from({ length: S.pdf.numPages }, (_, i) => { const b = el('button', { textContent: i + 1, onclick: () => { $('pageDlg').close(); R.go(i + 1); } }); if (i + 1 === S.page) b.setAttribute('aria-current', 'page'); return b; })); $('pageDlg').showModal(); };
 $('copyLink').onclick = async () => { const url = LINK + '#s-' + S.ses.code.toLowerCase(); try { await navigator.clipboard.writeText(url); toast('Enllaç copiat.'); } catch { toast(url); } };
 

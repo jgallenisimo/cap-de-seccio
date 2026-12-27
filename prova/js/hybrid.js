@@ -191,12 +191,12 @@ export class HybridTransport {
 
   async channel(code, meta, on) {
     const h = this.room, peers = { near: [], cloud: [] }, c = h.chans = { on, meta };
-    c.peers = (k) => (l) => { peers[k] = l; if (h.closed) return; const m = new Map(); for (const p of [...peers.near, ...peers.cloud]) if (!m.has(p.id)) m.set(p.id, p); on.peers([...m.values()].sort((a, b) => (b.role === 'cap') - (a.role === 'cap'))); };
+    c.peers = (k) => (l) => { peers[k] = l; if (h.closed) return; const m = new Map(); for (const p of [...peers.near, ...peers.cloud]) { const q = m.get(p.id); if (!q) m.set(p.id, p); else if ((p.tow?.pt || p.tow?.at || 0) > (q.tow?.pt || q.tow?.at || 0)) m.set(p.id, { ...q, tow: p.tow }); } on.peers([...m.values()].sort((a, b) => (b.role === 'cap') - (a.role === 'cap'))); };
     const nearPeers = c.peers('near'), hear = (l) => { const was = c.nearCap; c.nearCap = l.some((p) => !p.me && p.role === 'cap'); if (c.nearCap) c.nearLost = false; else if (was) c.nearLost = !h.cloudUp || !c.cap || c.cap === 'gone'; // no se sap si ha plegat o si se li ha tallat: es diu
       nearPeers(l); this.lead(h); };
     c.near = await this.near.channel(code, meta, { peers: hear, online: (v) => { if (!v) hear([]); } });
     if (this.cloud) this.cloudChan(h);
-    return { emit() {}, meta(m) { c.meta = m; c.near.meta(m); c.cloud?.meta(m); }, leave() { c.left = true; c.near.leave(); c.cloud?.leave(); } };
+    return { emit() {}, meta(m, quick) { c.meta = m; c.near.meta(m); c.cloud?.meta(m, quick); }, leave() { c.left = true; c.near.leave(); c.cloud?.leave(); } };
   }
   async cloudChan(h) { const c = h.chans; if (c.cloud || c.busy) return; c.busy = true; const ch = await this.cloud.channel(h.code, c.meta, { peers: c.peers('cloud'), lead: (v) => { c.cap = v; this.lead(h); }, beat: (p) => { if (h.cloudUp && h.pin) this.confirm(h, p, 7000).catch(() => {}); }, clear: () => this.clear(h), check: () => this.check(h) }); if (c.left) ch.leave(); else c.cloud = ch; }
 }

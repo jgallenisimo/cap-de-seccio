@@ -6,7 +6,7 @@
 //   write(code, [{id, ann}]): desa un lot d'indicacions, també les esborrades (ann.del, vegeu merge.js); es pot repetir sense perill
 //   me: identificador d'aquest dispositiu, el mateix que surt a la llista de presents
 //   putPdf(code, hash, blob) → ref         getPdf(code, ref) → ArrayBuffer
-//   channel(code, meta, {ann, del, page, poke, peers, online, lead?}) → {emit(tema, dades), meta(meta), leave()}
+//   channel(code, meta, {ann, del, page, poke, peers, online, lead?}) → {emit(tema, dades), meta(meta, de seguida?), leave()}
 //   rooms(fn) → aturar()  (opcional: avisa amb la llista d'assajos [{code, name, title, sec, by, t, closed, n?, lead?}])
 //   listAnns(code) → [ann]  (opcional: només si el flux pot perdre canvis)
 
@@ -58,7 +58,7 @@ export class ClaudeTransport {
     let r;
     try { r = await this.room.join('s-' + code.toLowerCase()); } catch { return none; }
     for (const topic of ['ann', 'del', 'page', 'poke']) r.on(topic, (m) => { if (!m.sameTab) on[topic](m.data); }, () => {});
-    r.onPeers(({ peers }) => on.peers(peers.map((p) => ({ me: p.sameTab, id: p.presence.id, tow: !!p.presence.tow, name: String(p.presence.name || ''), role: p.presence.role }))), () => {});
+    r.onPeers(({ peers }) => on.peers(peers.map((p) => ({ me: p.sameTab, id: p.presence.id, tow: p.presence.tow || null, name: String(p.presence.name || ''), role: p.presence.role }))), () => {});
     r.onConnection(on.online, () => on.online(false));
     const say = (m) => r.presence({ ...m, id: this.me }).catch(() => {});
     say(meta);

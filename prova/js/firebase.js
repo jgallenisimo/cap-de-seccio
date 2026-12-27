@@ -148,6 +148,12 @@ export class FirebaseTransport {
       flying = true; soon = false; sent = now();
       const p = setDoc(me, { name: (meta.name || '').slice(0, 30), role: meta.role, tow: meta.tow, t: Date.now() }); on.beat?.(p); p.catch(() => {}).finally(() => { flying = false; });
     };
+    // El pas de pàgina del company: a l'instant i sense tocar l'hora (t), que voldria dir «soc el cap i ja ho he enviat tot». Si se'n passen moltes seguides, s'envia l'última.
+    let turning = false, again = false;
+    const turn = () => {
+      if (left) return; if (turning) { again = true; return; } turning = true;
+      updateDoc(me, { tow: meta.tow }).catch(() => { soon = true; }).finally(() => { turning = false; if (again) { again = false; turn(); } });
+    };
     const here = (p) => p.me || Date.now() - p.t < BEAT * 2.2;
     const tell = () => on.peers(last.filter(here).sort((a, b) => (a.role === 'cap' ? 0 : 1) - (b.role === 'cap' ? 0 : 1)));
     // Un batec compta si segueix de prop l'anterior: després d'un tall, el primer que arriba pot ser vell. Aleshores es fa un senyal al cap, que contesta de seguida.
@@ -173,7 +179,7 @@ export class FirebaseTransport {
     let heard = false; beat();
     const timer = setInterval(step, 1000), slow = setInterval(tell, BEAT);
     const stop = this.hear(code, (err, n) => { soon ||= n > 0; return onSnapshot(collection(this.fs, 'sessions', code, 'people'), (q) => {
-      last = q.docs.map((d) => ({ me: d.id === this.uid, id: d.id, tow: !!d.data().tow, name: String(d.data().name || ''), role: d.data().role, t: d.data().t }));
+      last = q.docs.map((d) => ({ me: d.id === this.uid, id: d.id, tow: d.data().tow || null, name: String(d.data().name || ''), role: d.data().role, t: d.data().t }));
       if (!q.metadata.fromCache) { heard = true; listen(); lead(); }
       // El cap contesta de seguida als músics que entren o que tornen.
       for (const p of last) { if (cap() && !p.me && p.role !== 'cap' && known.get(p.id) !== p.t) soon = true; known.set(p.id, p.t); }
@@ -183,6 +189,6 @@ export class FirebaseTransport {
     const back = (e) => { if (e.persisted) soon = true; }, seen = () => { if (document.visibilityState === 'visible') { soon = true; step(); } };
     addEventListener('pagehide', bye); addEventListener('pageshow', back); document.addEventListener('visibilitychange', seen);
     // Les anotacions i la pàgina ja arriben al moment pel flux de la base de dades: no cal cap altre canal.
-    return { emit() {}, meta(m) { meta = m; soon = true; step(); }, leave() { left = true; clearInterval(timer); clearInterval(slow); stop(); removeEventListener('pagehide', bye); removeEventListener('pageshow', back); document.removeEventListener('visibilitychange', seen); bye(); } };
+    return { emit() {}, meta(m, quick) { meta = m; if (quick) turn(); else { soon = true; step(); } }, leave() { left = true; clearInterval(timer); clearInterval(slow); stop(); removeEventListener('pagehide', bye); removeEventListener('pageshow', back); document.removeEventListener('visibilitychange', seen); bye(); } };
   }
 }

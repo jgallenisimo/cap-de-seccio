@@ -114,17 +114,17 @@ function resetZoom() { const p = pinOf(pins, S.page); look(p && !V.home ? p : nu
 const locked = () => V.home && pinOf(pins, V.n)?.x0 !== undefined;
 
 const flash = () => { const b = $('tow'); b.classList.remove('no'); void b.offsetWidth; b.classList.add('no'); };
-let autoAt = 0, autoBy = 0; // l'última pàgina que ha passat sola, anant a remolc: quan i cap on
+let autoAt = 0, autoBy = 0; // l'última pàgina que ha passat sola, amb company: quan i cap on
 export function go(n, auto) {
   n = Math.max(1, Math.min(S.pdf.numPages, n)); if (n !== S.page) endCrop();
-  if (auto && act) return void setTimeout(() => S.ses && S.tow && go(S.ses.toLocal(S.ses.leaderPage), true), 120); // no talla un traç a mitges
+  if (auto && act) return void setTimeout(() => S.ses && S.tow && go(S.ses.toLocal(S.ses.matePage), true), 120); // no talla un traç a mitges
   if (n !== S.page) {
     S.news = false;
-    // A remolc, la pàgina passa sola, però cadascú la pot passar sempre: si la connexió falla o fa tard, ningú no s'ha de quedar encallat.
+    // Amb company de faristol, la pàgina passa sola, però cadascú la pot passar sempre: si la connexió falla o fa tard, ningú no s'ha de quedar encallat.
     // Només es descarta el toc que coincideix amb un pas que acaba d'arribar, per no passar-ne dues.
-    if (S.tow && !S.ses.driver) { const t = performance.now(); if (auto) { autoAt = t; autoBy = n - S.page; } else { if (t - autoAt < 800 && n - S.page === autoBy) { autoAt = 0; return flash(); } S.turned = Date.now(); } }
+    if (S.tow) { const t = performance.now(); if (auto) { autoAt = t; autoBy = n - S.page; } else { if (t - autoAt < 800 && n - S.page === autoBy) { autoAt = 0; return flash(); } S.turned = Date.now(); } }
     S.page = n; cancel(); show().catch((e) => console.warn('pàgina', e));
-    if (S.ses.driver) S.ses.setPage(S.ses.toRef(n));
+    if (!auto) S.ses.turned(S.ses.toRef(n));
   }
   chips();
 }

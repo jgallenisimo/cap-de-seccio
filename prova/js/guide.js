@@ -15,6 +15,7 @@ const ART = {
   regulador: page + dot(13, 24) + '<path class="m" d="M36 16L13 24l23 8"/>',
   mou: page + '<path class="m" d="M12 14l5 11 5-11"/><path d="M22 30l10 6M32 30v6h-6"/>' + dot(18, 28),
   llapis: page + '<path class="m" d="M15 34l2-8 14-14 6 6-14 14z"/>',
+  parella: '<rect class="p" x="3" y="8" width="19" height="27" rx="2"/><rect class="p" x="26" y="8" width="19" height="27" rx="2"/><path d="M9 21h7M13 18l3 3-3 3M32 21h7M36 18l3 3-3 3"/>' + dot(12, 42),
   concert: page + dot(24, 24) + '<circle cx="24" cy="24" r="7"/><path d="M12 9h24"/>',
   estudi: '<path class="r" d="M24 8l19 33H5z"/><path class="r" d="M24 20v10M24 35v.4"/>',
 };
@@ -35,6 +36,9 @@ const PARTS = [
     ['regulador', 'Regulador: arrossega des de la punta', 'Cap a la dreta fas un creixent, i cap a l\'esquerra, un decreixent. Si a més puges el dit, s\'obre més.'],
     ['mou', 'Arrossega un símbol ja posat', 'Amb l\'eina de símbols o la de text, el mous de lloc.'],
     ['llapis', 'Amb llapis electrònic', 'El llapis escriu, i el dit només llisca per passar pàgina. Si el llapis té goma a l\'altra punta, també esborra.'],
+  ]],
+  ['Amb el company de faristol', [
+    ['parella', 'Toca la icona de l\'enllaç i tria\'l', 'Quan el teu company passi la pàgina, amb el pedal o amb el dit, també passarà a la teva pantalla. Cadascú conserva les seves anotacions. Un altre toc, i ho deixeu.'],
   ]],
   ['Al concert', [
     ['concert', 'Toca al mig de la pàgina', 'Surt la barra per canviar d\'obra o sortir. Els costats passen la pàgina.'],

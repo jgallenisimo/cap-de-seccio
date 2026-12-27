@@ -23,22 +23,27 @@ export class Session extends EventTarget {
     this.outbox = [];
     this.dec = {};             // què ha fet el músic amb cada anotació del cap (merge.js, fate)
     this.peers = [];
+    this.mate = null;          // el company que em passa la pàgina: {id, name, at}
+    this.fan = null;           // el company a qui la passo
+    this.turn = { page: 1, pt: 0 }; // l'última pàgina que he passat jo
     this.online = false;
     this.lead = '';            // què se sap del cap: 'ok', 'late', 'gone' o 'wait' (transport.js, channel)
     this.pause = 0;            // després d'un rebuig del servidor, no insistir fins aquesta hora
     this.fresh = false;        // ja tenim una lectura definitiva?
   }
   get leader() { return !!this.code && this.my.role === 'cap'; }
-  // Pas de pàgina «a remolc»: el porta un sol músic, el cap o l'assistent que el cap ha triat (info.drv = {id, name}).
-  get driver() { const d = this.info.drv; return !!this.code && (d ? d.id === this.tr?.me : this.leader); }
-  get driverName() { return this.info.drv ? this.info.drv.name || 'l\'assistent' : 'el cap'; }
+  // Companys de faristol: dos dispositius i prou. Un passa la pàgina, amb el pedal o amb el dit, i a l'altre li passa sola.
+  // Ho diu cadascú amb la seva presència (tow), sense tocar res del cap: {to, at} «segueixo aquest»; {fan, page, pt} «a mi em segueix aquest, i soc aquí»; {no, noAt} «ja no».
+  get towing() {
+    const m = this.mate, f = this.fan, n = this.shed;
+    return m || f || n ? { ...(m && { to: m.id, at: m.at }), ...(f && { fan: f.id, ...this.turn }), ...(n && { no: n.id, noAt: n.at }) } : false;
+  }
   // L'estat que veu el músic. 'on' només si s'ha comprovat: la connexió va, ja s'ha llegit tot i, si no és el cap, el cap també hi és i no té res per enviar.
   // 'off': tall, d'aquí o del cap; 'alone': hi ha connexió, però el cap no té la partitura oberta; 'wait': encara no se sap.
   get link() {
     if (this.dropped || this.failed || (!navigator.onLine && !this.tr?.near?.live)) return 'off'; if (!this.tr || !this.online || !this.fresh) return 'wait'; if (this.leader) return 'on';
     return { ok: 'on', late: 'off', gone: 'alone', wait: 'wait' }[this.lead || (this.peers.some((p) => !p.me && p.role === 'cap') ? 'ok' : 'gone')];
   }
-  get driverHere() { const d = this.info.drv; return this.online && this.peers.some((p) => !p.me && (d ? p.id === d.id : p.role === 'cap')); }
   fire(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
   async open() {
@@ -59,13 +64,8 @@ export class Session extends EventTarget {
     if (!this.loaded) return; // open() hi tornarà quan hagi llegit el que hi ha al dispositiu
     const on = {
       ann: (a) => this.heard(a), del: (d) => typeof d?.id === 'string' && this.heard(null, d.id),
-      page: (d) => { // el camí ràpid; la mateixa pàgina arriba també per la base de dades
-        const who = this.info.drv?.id;
-        if (this.driver || (who && d?.by !== who) || !(d?.pt > (this.info.pt || 0))) return;
-        Object.assign(this.info, { page: d.page, pt: d.pt }); this.saveInfo(); this.remotePage(d.page);
-      },
       poke: () => this.reload(),
-      peers: (p) => { this.peers = p; this.fire('peers'); },
+      peers: (p) => { this.peers = p; this.stand(p); this.fire('peers'); },
       lead: (v) => { this.lead = v; this.fire('status'); },
       online: (v) => { const back = v && !this.online; this.online = v;
         // El canal es refresca sol de tant en tant: només es dona per caigut si dura més de 2 s.
@@ -74,9 +74,8 @@ export class Session extends EventTarget {
     };
     this.stop = this.tr.watch(this.code, {
       session: (d) => {
-        const old = this.info, late = (d.pt || 0) < (old.pt || 0), was = this.driver; // una lectura endarrerida no fa tornar enrere la pàgina
-        this.info = { ...old, ...d, ...(late && { page: old.page, pt: old.pt }) }; this.saveInfo();
-        this.fire('info', { driver: this.driver !== was, sec: old.sec !== this.info.sec }); if (!this.driver && (d.pt || 0) > (old.pt || 0)) this.remotePage(this.info.page); // en reconnectar, la pàgina no es mou si ningú no l'ha passat
+        const old = this.info; this.info = { ...old, ...d }; this.saveInfo();
+        this.fire('info', { sec: old.sec !== this.info.sec });
       },
       anns: (list, cached, rev) => this.snapshot(list, cached, rev),
       error: (e) => this.fire('trouble', e),
@@ -121,15 +120,32 @@ export class Session extends EventTarget {
     this.followCap();
     this.fire('shared', added);
   }
-  meta() { return { name: this.my.name || '', role: this.my.role || 'music', tow: !!this.tow }; }
-  setTow(v) { this.tow = v; this.ch?.meta(this.meta()); }
+  meta() { return { name: this.my.name || '', role: this.my.role || 'music', tow: this.towing }; }
+  publish() { this.ch?.meta(this.meta(), true); }
+  setMate(m) { this.mate = m; this.heardPt = 0; this.publish(); this.stand(this.peers); }
+  // Aquest dispositiu ha passat la pàgina. Només s'envia si hi ha company.
+  turned(page) { this.turn = { page, pt: Math.max(Date.now(), this.turn.pt + 1) }; if (this.fan) this.publish(); }
+  dropFan() { const f = this.fan; if (!f) return; this.shed = f; this.fan = null; this.publish(); this.fire('mate'); }
+  stand(list) {
+    const me = this.tr?.me, others = list.filter((p) => !p.me && p.id !== me), was = this.fan, m = this.mate, there = m && others.find((p) => p.id === m.id), t = there?.tow;
+    let want = others.filter((p) => p.tow?.to === me);
+    const shed = !this.shed || want.some((p) => p.id === this.shed.id && p.tow.at === this.shed.at); if (!shed) this.shed = null; // ja se n'ha assabentat
+    if (this.shed) want = want.filter((p) => p.id !== this.shed.id || p.tow.at !== this.shed.at);
+    const f = want.find((p) => p.id === was?.id) || want.sort((a, b) => a.tow.at - b.tow.at)[0]; // només un: el que ja ho era o, si no, el primer
+    this.fan = f ? { id: f.id, at: f.tow.at, name: f.name, role: f.role } : null;
+    if (this.fan?.id !== was?.id || !shed) this.publish();
+    this.near = there ? t?.fan && t.fan !== me ? 'taken' : 'here' : 'away';
+    if (t?.no === me && t.noAt === m.at) { this.mate = null; this.publish(); return this.fire('mate', { left: m }); }
+    if (this.fan?.id !== was?.id) this.fire('mate', { fan: true });
+    if (t?.fan === me && t.pt > (this.heardPt || 0)) { this.heardPt = t.pt; this.remotePage(t.page, t.pt); }
+  }
   // Una pàgina que arriba tard (tall, cobertura dolenta) no ha de moure qui mentrestant ja l'ha passat pel seu compte (self: quan).
   stale(self) { return this.lag > 3000 && self > Date.now() - this.lag; }
-  remotePage(page) {
+  remotePage(page, pt) {
     if (!Number.isInteger(page) || page < 1) return;
-    this.leaderPage = page;
+    this.matePage = page;
     // Quant triga de més, respecte de la vegada que ha arribat més de pressa: els rellotges dels dos dispositius poden no anar alhora.
-    const d = Date.now() - (this.info.pt || 0), who = this.info.drv?.id || ''; if (who !== this.clockOf) { this.clockOf = who; this.clock = d; }
+    const d = Date.now() - (pt || 0), who = this.mate?.id || ''; if (who !== this.clockOf) { this.clockOf = who; this.clock = d; }
     this.clock = Math.min(this.clock, d); this.lag = d - this.clock;
     this.fire('page', { page });
   }
@@ -168,23 +184,6 @@ export class Session extends EventTarget {
       if (this.bulk && !this.outbox.length) { this.bulk = false; this.ch?.emit('poke', {}); }
     } finally { this.busy = false; }
   }
-  // Només el qui porta el pas de pàgina. S'envia a l'instant; si se'n passen moltes seguides, es desa l'última.
-  async setPage(page) {
-    if (!this.driver) return;
-    const pt = Math.max(Date.now(), (this.info.pt || 0) + 1);
-    Object.assign(this.info, { page, pt }); this.saveInfo();
-    if (!this.tr) return;
-    this.ch?.emit('page', { page, pt, by: this.tr.me });
-    if (this.turning) return;
-    this.turning = true;
-    for (let sent; sent !== this.info.pt && this.driver && !this.closed;) { sent = this.info.pt; await limit(this.tr.patchSession(this.code, { page: this.info.page, pt: sent }), 12000).catch(() => {}); }
-    this.turning = false;
-  }
-  async setDriver(drv) {
-    await limit(this.tr.patchSession(this.code, { drv }), 12000);
-    this.info = { ...this.info, drv }; this.saveInfo();
-  }
-
   // --- capa personal: no surt mai del dispositiu ---
   async loadPersonal(score) {
     Object.assign(this, keys(score));
