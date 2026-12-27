@@ -14,6 +14,7 @@ import { initPedal, openPedal } from './pedal.js';
 import * as Concert from './concert.js';
 import * as Study from './study.js';
 import * as Arch from './archive.js';
+import './guide.js';
 import { keepAwake } from './awake.js';
 import { demoPdf } from './demo.js';
 import { addCode, codeFor, codeOf, dropCode, groupOf, hasLeft, loadCodes, nice, openInvite, prodCode, rand } from './invite.js';
