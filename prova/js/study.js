@@ -101,7 +101,7 @@ async function build() {
     for (const b of list) {
       const [width, height] = it.sizes[b.page] || it.guess, base = el('canvas'), top = el('canvas');
       const crop = el('button', { className: 'crop', title: 'Obre\'l a la partitura', ariaLabel: `Obre a la partitura el passatge de la pàgina ${b.page}`, onclick: () => visit(r) }, base, top);
-      const box = el('article', {}, crop, el('div', { className: 'head' }, el('span', { textContent: 'Pàgina ' + b.page }), el('button', { className: 'txt', textContent: 'Ja està treballat', onclick: () => done(r) })));
+      const box = el('article', {}, crop, el('div', { className: 'head' }, el('span', { textContent: 'Pàgina ' + b.page }), el('button', { className: 'ic', title: 'Treu de l\'estudi', ariaLabel: `Treu de l'estudi el passatge de la pàgina ${b.page}`, innerHTML: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>', onclick: () => done(r) })));
       const r = { it, b, W: width, H: height, base, top, crop, box }; rows.push(r); out.push(box);
     }
   }

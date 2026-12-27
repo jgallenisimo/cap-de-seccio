@@ -43,7 +43,7 @@ const PARTS = [
 const STUDY = ['A la partitura, toca el triangle vermell i arrossega el dit per damunt del passatge que vols treballar. Queda marcat amb un requadre.',
   'Els passatges es reuneixen a l\'estudi, en l\'ordre de la partitura i separats per produccions. L\'obres des de la pantalla inicial o des del menú de la partitura.',
   'Cada passatge porta sempre les últimes anotacions, teves i del cap. Toca\'l per anar a la seva pàgina.',
-  'Quan el tinguis, toca «Ja està treballat». També el pots treure passant la goma per la vora del requadre.'];
+  'Quan ja no el vulguis a l\'estudi, toca la X. També el pots treure passant la goma per la vora del requadre.'];
 
 const art = (k) => { const i = el('i', { className: 'gart' }); i.innerHTML = `<svg viewBox="0 0 48 48" aria-hidden="true">${ART[k]}</svg>`; return i; };
 function fill() {

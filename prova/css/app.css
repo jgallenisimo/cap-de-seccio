@@ -185,7 +185,7 @@ label,.lab{color:var(--dim)}label.btn{color:var(--ink)}label.solid{color:var(--o
 #study{position:fixed;inset:0;z-index:6;display:flex;flex-direction:column;background:var(--bg);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 #study>header{flex:none;display:flex;align-items:center;gap:4px;min-height:52px;padding:2px 12px 2px 6px;background:var(--panel)}#stuNote{flex:none;padding:0 18px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
 #stuList{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px}#stuList h2{margin:10px 0 12px}#stuList h2:not(:first-child){margin-top:30px}
-#stuList article{width:fit-content;max-width:100%;margin:0 auto 22px}#stuList .head{align-items:center;color:var(--dim);font-size:15px}#stuList .txt{font-size:16px;white-space:normal;text-align:right}
+#stuList article{width:fit-content;max-width:100%;margin:0 auto 22px}#stuList .head{align-items:center;color:var(--dim);font-size:15px}#stuList .head .ic{margin:0;color:var(--dim)}
 .crop{position:relative;display:block;padding:0;border:0;border-radius:4px;overflow:hidden;background:#fff;max-width:100%}.crop canvas{position:absolute;inset:0;width:100%;height:100%}
 
 /* Avisos de la biblioteca, menú de l'app i lector d'emergència */

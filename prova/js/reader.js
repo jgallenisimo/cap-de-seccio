@@ -155,7 +155,7 @@ export function paint() {
     if (act?.ann) draw(l, act.ann, V.W * V.s, V.H * V.s);
     if (act?.box) frameOf(l, act.box, true);
     if (act?.at) { l.beginPath(); l.arc(...act.at, rubber(), 0, 7); l.fillStyle = '#7d848044'; l.strokeStyle = '#555'; l.lineWidth = 1.5; l.fill(); l.stroke(); }
-    if (held) { l.translate(grab.dx, grab.dy); l.globalAlpha = Math.hypot(grab.dx, grab.dy) > 35 ? .35 : 1; stamp(l, w.filter((a) => held.has(a.id))); }
+    if (held) { l.translate(grab.dx, grab.dy); l.globalAlpha = Math.hypot(grab.dx, grab.dy) > SWIPE ? .35 : 1; stamp(l, w.filter((a) => held.has(a.id))); }
   });
 }
 /* ---------- Passatges per a l'estudi (study.js) ---------- */
@@ -247,11 +247,25 @@ function rub(o, e) {
   const need = o.held ? 2 : 3; return o.turns?.length >= need && e.timeStamp - o.turns.at(-need) < 1000;
 }
 const touches = new Map();
+const SWIPE = 24; // píxels que ha de lliscar el dit per descartar una marca del cap
 let tri = null, act = null, nav = null, grab = null, penSeen = false, twoTap = 0, group = null;
 const pos = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left - V.x, e.clientY - r.top - V.y]; };
 const at = (e) => { const [x, y] = pos(e); return [x / (V.W * V.s), y / (V.H * V.s)].map((v) => Math.round(Math.max(0, Math.min(1, v)) * Q)); };
 const frac = (v) => v / V.mm;
 const make = (extra) => ({ v: 1, id: uid(), page: layer() === 'shared' ? S.ses.toRef(S.page) : S.page, c: color(), w: frac(mm()), t: Date.now(), ...extra });
+// La marca del cap que hi ha sota el dit: la més propera, no la de sobre.
+const nearest = (list, e, r) => {
+  const [x, y] = pos(e); let best = null;
+  for (const a of list) for (const [px, py] of outline(a, V.W * V.s, V.H * V.s)) { const d = Math.hypot(px - x, py - y); if (d < r) { r = d; best = a; } }
+  return best;
+};
+// Un signe fet amb més d'un traç: els traços del mateix grup que gairebé es toquen (4 mm). Dos signes escrits de pressa comparteixen grup, però són dues marques.
+function sign(target, list) {
+  const gap = 4 / V.mm * V.W * V.s, box = (a) => { const o = outline(a, V.W * V.s, V.H * V.s), xs = o.map((p) => p[0]), ys = o.map((p) => p[1]); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
+  const rest = list.filter((a) => a.id !== target.id && target.g && a.g === target.g && a.page === target.page).map((a) => [a, box(a)]), out = [[target, box(target)]];
+  for (const [, b] of out) for (let i = rest.length; i--;) { const c = rest[i][1]; if (c[0] - b[2] < gap && b[0] - c[2] < gap && c[1] - b[3] < gap && b[1] - c[3] < gap) out.push(...rest.splice(i, 1)); }
+  return new Set(out.map(([a]) => a.id));
+}
 const pick = (list, e, r) => { const [x, y] = pos(e); return list.findLast((a) => hits(a, x, y, r, V.W * V.s, V.H * V.s)); };
 
 stage.addEventListener('touchstart', (e) => { if (!e.target.closest('.chip')) e.preventDefault(); }, { passive: false }); // sense lupa ni zoom del navegador
@@ -283,9 +297,9 @@ stage.addEventListener('pointerdown', (e) => {
     $('hint').hidden = true; const start = at(p), mine = act = { id: p.pointerId, pen: p.pointerType === 'pen', t: 'box', start, from0: [p.clientX, p.clientY], box: { x0: start[0], y0: start[1], x1: start[0], y1: start[1] } };
     setTimeout(() => { if (act === mine && !mine.moved) { mine.held = true; navigator.vibrate?.(12); stretch(p); } }, 260); return;
   }
-  const target = !p.rubber && T.tool !== 'eraser' && pick(waiting(), e, 22);
+  const target = !p.rubber && T.tool !== 'eraser' && nearest(waiting(), e, T.tool ? 16 : 22);
   if (target) {
-    grab = { p, id: e.pointerId, t: e.timeStamp, dx: 0, dy: 0, ids: new Set(S.ses.pending().filter((a) => a.id === target.id || (target.g && a.g === target.g)).map((a) => a.id)) };
+    grab = { p, id: e.pointerId, t: e.timeStamp, dx: 0, dy: 0, ids: sign(target, waiting()), all: new Set(S.ses.pending().filter((a) => a.id === target.id || (target.g && a.g === target.g)).map((a) => a.id)) };
     const mineGrab = grab; setTimeout(() => { if (grab === mineGrab) { grab.held = true; navigator.vibrate?.(12); paint(); } }, 260);
     return;
   }
@@ -306,8 +320,8 @@ stage.addEventListener('pointermove', (e) => {
     grab.dx = e.clientX - grab.p.clientX; grab.dy = e.clientY - grab.p.clientY;
     if (grab.held) { grab.rubbed ||= rub(grab, e); return paint(); }
     if (Math.hypot(grab.dx, grab.dy) < 10) return;
-    if (!T.tool) { grab.held = true; return paint(); } // lliscar-hi per sobre la descarta
-    const { p } = grab; grab = null; start(p); // amb una eina a la mà, volia dibuixar
+    if (!T.tool || e.pointerType === 'touch') { grab.held = true; return paint(); } // lliscar-hi amb el dit la descarta, també amb una eina a la mà
+    const { p } = grab; grab = null; start(p); // amb el llapis electrònic o el ratolí, volia dibuixar
   }
   if (act?.id === e.pointerId) return move(e);
   if (nav && !nav.pinch) {
@@ -339,10 +353,10 @@ function up(e) {
     tri.still = false; if (!touches.size) tri = null; return;
   }
   if (grab?.id === e.pointerId) {
-    const g = grab, d = Math.hypot(g.dx, g.dy); grab = null; paint();
+    const g = grab, d = Math.hypot(e.clientX - g.p.clientX, e.clientY - g.p.clientY); grab = null; paint(); // un gest molt ràpid pot no haver avisat de cap moviment
     if (lost) return;
-    const list = S.ses.pending().filter((a) => g.ids.has(a.id));
-    if (g.held && (d > 35 || g.rubbed)) decide(list, 'no'); else if (d < 12 && e.timeStamp - g.t < 700) decide(list, 'ok');
+    const list = (ids) => S.ses.pending().filter((a) => ids.has(a.id));
+    if (d > SWIPE || g.rubbed) decide(list(g.ids), 'no'); else if (d < 12 && e.timeStamp - g.t < 700) decide(list(g.all), 'ok');
     return;
   }
   if (act?.id === e.pointerId) return lost ? cancel() : finish();
