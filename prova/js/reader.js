@@ -238,12 +238,13 @@ export function decide(list, now) {
 }
 
 /* ---------- Gestos ---------- */
-// Fregar: mantenir el dit quiet i, sense aixecar-lo, moure'l de pressa endavant i enrere. Diu true quan ha girat dos cops en menys d'un segon.
+// Fregar: moure el dit de pressa endavant i enrere. Diu true quan ha girat tres cops en menys d'un segon, o dos si abans s'ha mantingut quiet:
+// passar pàgina, moure la pàgina ampliada o penedir-se a mig camí no giren mai tant.
 function rub(o, e) {
   const p = [e.clientX, e.clientY], far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]); o.turn ??= o.far ??= p;
   if (far(p, o.turn) > far(o.far, o.turn)) o.far = p;
-  else if (far(o.far, o.turn) > 14 && far(p, o.far) > 10 && (p[0] - o.far[0]) * (o.far[0] - o.turn[0]) + (p[1] - o.far[1]) * (o.far[1] - o.turn[1]) < 0) { o.turns = [...(o.turns || []), e.timeStamp].slice(-2); o.turn = o.far; o.far = p; }
-  return o.turns?.length > 1 && e.timeStamp - o.turns[0] < 1000;
+  else if (far(o.far, o.turn) > 14 && far(p, o.far) > 10 && (p[0] - o.far[0]) * (o.far[0] - o.turn[0]) + (p[1] - o.far[1]) * (o.far[1] - o.turn[1]) < 0) { o.turns = [...(o.turns || []), e.timeStamp].slice(-3); o.turn = o.far; o.far = p; }
+  const need = o.held ? 2 : 3; return o.turns?.length >= need && e.timeStamp - o.turns.at(-need) < 1000;
 }
 const touches = new Map();
 let tri = null, act = null, nav = null, grab = null, penSeen = false, twoTap = 0, group = null;
@@ -311,7 +312,7 @@ stage.addEventListener('pointermove', (e) => {
   if (act?.id === e.pointerId) return move(e);
   if (nav && !nav.pinch) {
     nav.moved ||= Math.hypot(e.clientX - nav.x0, e.clientY - nav.y0) > 12; nav.path.push({ clientX: e.clientX, clientY: e.clientY });
-    if (nav.held && rub(nav, e)) { // la goma ràpida: esborra pel camí que ja ha fet el dit i, en aixecar-lo, es continua llegint
+    if (rub(nav, e)) { // la goma ràpida: esborra pel camí que ja ha fet el dit i, en aixecar-lo, es continua llegint
       const n = nav; nav = null; V.x = n.x; V.y = n.y; V.home = n.home; place(); settle();
       act = { id: e.pointerId, pen: e.pointerType === 'pen', t: 'eraser', gone: new Map(), boxes: new Map() }; n.path.forEach((p) => erase(p)); return;
     }
