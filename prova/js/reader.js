@@ -106,13 +106,15 @@ $('pin').onclick = () => {
 function resetZoom() { const p = pins[S.page]; look(p && !near(p) ? p : null); }
 
 const flash = () => { const b = $('tow'); b.classList.remove('no'); void b.offsetWidth; b.classList.add('no'); };
+let autoAt = 0, autoBy = 0; // l'última pàgina que ha passat sola, anant a remolc: quan i cap on
 export function go(n, auto) {
   n = Math.max(1, Math.min(S.pdf.numPages, n));
   if (auto && act) return void setTimeout(() => S.ses && S.tow && go(S.ses.toLocal(S.ses.leaderPage), true), 120); // no talla un traç a mitges
   if (n !== S.page) {
     S.news = false;
-    // A remolc, la pàgina la passa un sol músic. Si aquest no hi és, cadascú la pot passar.
-    if (!auto && S.tow && S.ses.driverHere) return flash(); // cap avís: només un senyal a la icona de la cadena
+    // A remolc, la pàgina passa sola, però cadascú la pot passar sempre: si la connexió falla o fa tard, ningú no s'ha de quedar encallat.
+    // Només es descarta el toc que coincideix amb un pas que acaba d'arribar, per no passar-ne dues.
+    if (S.tow && !S.ses.driver) { const t = performance.now(); if (auto) { autoAt = t; autoBy = n - S.page; } else { if (t - autoAt < 800 && n - S.page === autoBy) { autoAt = 0; return flash(); } S.turned = Date.now(); } }
     S.page = n; cancel(); show().catch((e) => console.warn('pàgina', e));
     if (S.ses.driver) S.ses.setPage(S.ses.toRef(n));
   }

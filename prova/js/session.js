@@ -123,9 +123,14 @@ export class Session extends EventTarget {
   }
   meta() { return { name: this.my.name || '', role: this.my.role || 'music', tow: !!this.tow }; }
   setTow(v) { this.tow = v; this.ch?.meta(this.meta()); }
+  // Una pàgina que arriba tard (tall, cobertura dolenta) no ha de moure qui mentrestant ja l'ha passat pel seu compte (self: quan).
+  stale(self) { return this.lag > 3000 && self > Date.now() - this.lag; }
   remotePage(page) {
     if (!Number.isInteger(page) || page < 1) return;
     this.leaderPage = page;
+    // Quant triga de més, respecte de la vegada que ha arribat més de pressa: els rellotges dels dos dispositius poden no anar alhora.
+    const d = Date.now() - (this.info.pt || 0), who = this.info.drv?.id || ''; if (who !== this.clockOf) { this.clockOf = who; this.clock = d; }
+    this.clock = Math.min(this.clock, d); this.lag = d - this.clock;
     this.fire('page', { page });
   }
 

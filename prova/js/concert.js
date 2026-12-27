@@ -195,7 +195,7 @@ const first = (k) => C.deck.findIndex((d) => d.k === k);
 export function piece(d) { if (!C) return; const k = Math.max(0, Math.min(C.pieces.length - 1, C.deck[C.i].k + d)); go(first(k), 'jump'); }
 let hit = 0;
 export const act = { next: () => turn(1), prev: () => turn(-1), nextPiece: () => piece(1), prevPiece: () => piece(-1) };
-function turn(d) { const t = performance.now(); if (t - hit < 120) return; hit = t; go(C.i + d); if (!$('cBar').hidden) bar(false); } // un pedal que rebota no passa dues pàgines
+function turn(d) { const t = performance.now(); if (t - hit < 120) return; hit = t; tow.self = Date.now(); go(C.i + d); if (!$('cBar').hidden) bar(false); } // un pedal que rebota no passa dues pàgines
 
 function label() {
   const d = C.deck[C.i], p = C.pieces[d.k]; $('cTitle').textContent = p.title; $('cPage').textContent = `Partitura ${d.k + 1} de ${C.pieces.length} · pàgina ${d.n} de ${p.pages.length}`;
@@ -237,7 +237,7 @@ const tow = { on: false, ses: null, turn: 0 };
 const here = () => C.deck[C.i];
 function lead() { const s = tow.ses; if (s?.driver) s.setPage(here().n); }
 function follow(s, live) {
-  if (!tow.on || tow.ses !== s || s.driver || !C || !tow.seen) return; const n = s.leaderPage, d = here(), last = C.pieces[d.k].pages.length;
+  if (!tow.on || tow.ses !== s || s.driver || !C || !tow.seen) return; if (live && s.stale(tow.self)) return; const n = s.leaderPage, d = here(), last = C.pieces[d.k].pages.length;
   if (n > last) { if (live && d.k + 1 < C.pieces.length) go(first(d.k + 1), 'tow'); } else if (n >= 1 && n !== d.n) go(first(d.k) + n - 1, 'tow');
 }
 async function towTo(was, from) {

@@ -138,7 +138,7 @@ async function start(score, buf, doc, saved) {
   ses.addEventListener('shared', () => { R.paint(); R.chips(); });
   ses.addEventListener('status', status); ses.addEventListener('peers', peers);
   ses.addEventListener('trouble', (e) => { ses.problem = { quota_exceeded: 'No queda espai per desar més anotacions compartides.', 'resource-exhausted': 'S\'ha arribat al límit diari gratuït. Els canvis queden desats aquí i s\'enviaran més tard.', 'permission-denied': 'Aquest dispositiu ja no té permís de cap de secció. Torna a entrar amb la clau.' }[e.detail?.code] || 'La sincronització s\'ha aturat. Les teves anotacions són desades aquí.'; status(); });
-  ses.addEventListener('page', (e) => { if (S.tow && !ses.driver) R.go(ses.toLocal(e.detail.page), true); });
+  ses.addEventListener('page', (e) => { if (S.tow && !ses.driver && !ses.stale(S.turned)) R.go(ses.toLocal(e.detail.page), true); });
   ses.addEventListener('info', (e) => {
     if (e.detail.sec && ses.info.sec) { score.sec = ses.info.sec; saveScore(); }
     if (e.detail.driver) drove(); else if (ses.info.drv?.id !== ses.drvSeen) { ses.drvSeen = ses.info.drv?.id; if (S.tow) say(`Passa la pàgina ${ses.driverName}`); }
