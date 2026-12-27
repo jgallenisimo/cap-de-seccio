@@ -1,6 +1,6 @@
 // Només dins l'app Android: fer de servidor per a l'assaig sense internet, crear la wifi i convidar els altres.
 import { $, el } from './ui.js';
-import qrcode from '../vendor/qrcode.js';
+import { qr as code } from './qr.js';
 
 const A = window.CapAndroid;
 let waits = {}; // respostes que esperem del pont: 'saved'
@@ -12,7 +12,6 @@ export const shareFile = async (blob, name) => A.share(name, await b64(blob));
 
 // Obre el servidor d'aquest aparell perquè la resta de la secció hi trobi l'assaig. Es fa sol quan el cap crea o obre un assaig.
 export const serve = () => { if (!JSON.parse(A.state()).hosting && document.visibilityState === 'visible') A.host(true); };
-const code = (text) => { const q = qrcode(0, 'M'); q.addData(text); q.make(); const n = q.getModuleCount(); let d = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`; const box = el('div', { className: 'qr' }); box.innerHTML = `<svg viewBox="-3 -3 ${n + 6} ${n + 6}" role="img" aria-label="Codi QR"><path d="${d}"/></svg>`; return box; };
 const number = (ip) => { const [a, b, c, d] = ip.split('.').map(Number); return a === 192 && b === 168 ? String(c * 256 + d) : ip; }; // el desfà nearGo, a main.js
 const esc = (t) => t.replace(/[\\;,:"]/g, '\\$&');
 

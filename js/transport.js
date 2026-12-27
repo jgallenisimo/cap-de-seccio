@@ -3,10 +3,10 @@
 //
 //   getSession(code) → dades | null        createSession(code, dades, clau)      claim(code, clau) → bool      patchSession(code, dades)
 //   watch(code, {session, anns, error, online?}, còpia(), clau) → aturar()   (còpia i clau: només per refer l'assaig en un altre servidor)
-//   write(code, [{id, ann | null}]): desa (o esborra, si ann és null) un lot de marques; es pot repetir sense perill
+//   write(code, [{id, ann}]): desa un lot d'indicacions, també les esborrades (ann.del, vegeu merge.js); es pot repetir sense perill
 //   me: identificador d'aquest dispositiu, el mateix que surt a la llista de presents
 //   putPdf(code, hash, blob) → ref         getPdf(code, ref) → ArrayBuffer
-//   channel(code, meta, {ann, del, page, poke, peers, online}) → {emit(tema, dades), meta(meta), leave()}
+//   channel(code, meta, {ann, del, page, poke, peers, online, lead?}) → {emit(tema, dades), meta(meta, de seguida?), leave()}
 //   rooms(fn) → aturar()  (opcional: avisa amb la llista d'assajos [{code, name, title, sec, by, t, closed, n?, lead?}])
 //   listAnns(code) → [ann]  (opcional: només si el flux pot perdre canvis)
 
@@ -30,7 +30,7 @@ export class ClaudeTransport {
   patchSession(code, d) { return this.doc(code).update(d); }
   async write(code, ops) {
     const todo = [...ops], col = this.anns(code);
-    const lane = async () => { for (let o; (o = todo.shift());) await (o.ann ? col.doc(o.id).set(o.ann) : col.doc(o.id).delete()); };
+    const lane = async () => { for (let o; (o = todo.shift());) await col.doc(o.id).set(o.ann); };
     await Promise.all(Array.from({ length: Math.min(6, ops.length) }, lane));
   }
   async listAnns(code) { return (await this.anns(code).get()).docs.map((d) => d.data()); }
@@ -58,7 +58,7 @@ export class ClaudeTransport {
     let r;
     try { r = await this.room.join('s-' + code.toLowerCase()); } catch { return none; }
     for (const topic of ['ann', 'del', 'page', 'poke']) r.on(topic, (m) => { if (!m.sameTab) on[topic](m.data); }, () => {});
-    r.onPeers(({ peers }) => on.peers(peers.map((p) => ({ me: p.sameTab, id: p.presence.id, tow: !!p.presence.tow, name: String(p.presence.name || ''), role: p.presence.role }))), () => {});
+    r.onPeers(({ peers }) => on.peers(peers.map((p) => ({ me: p.sameTab, id: p.presence.id, tow: p.presence.tow || null, name: String(p.presence.name || ''), role: p.presence.role }))), () => {});
     r.onConnection(on.online, () => on.online(false));
     const say = (m) => r.presence({ ...m, id: this.me }).catch(() => {});
     say(meta);

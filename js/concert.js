@@ -6,9 +6,9 @@
 import * as store from './store.js';
 import { $, S, el, uid, toast, busy, ask, fail, all } from './ui.js';
 import { lib, marksOf } from './library.js';
-import { openPdf } from './reader.js';
+import { Book, decode, free } from './pages.js';
+import { pinOf, viewOf } from './crop.js';
 import { draw } from './geometry.js';
-import { Session } from './session.js';
 import { missing } from './rooms.js';
 
 const VERSION = 1, MAXPX = 9e6; // píxels per pàgina: prou nítid per a qualsevol tauleta
@@ -29,12 +29,12 @@ async function recipe(s) { // tot el que fa que les imatges d'una partitura sigu
 }
 const jpeg = (c) => new Promise((ok, no) => c.toBlob((b) => b ? ok(b.arrayBuffer()) : no(new Error('imatge')), 'image/jpeg', .92));
 async function paintPage(page, n, { marks, pins }) {
-  const v = page.getViewport({ scale: 1 }), k = v.width / v.height, { long, short, dpr } = box(), z = pins[n]?.z || 0;
-  let W = Math.max(Math.min(short, long * k), Math.min(long, short * k), Math.min(z * long, short * 2.4)) * dpr; W = Math.max(900, Math.min(W, Math.sqrt(MAXPX * k)));
+  const v = page.getViewport({ scale: 1 }), k = v.width / v.height, { long, short, dpr } = box(), pin = pinOf(pins, n), wide = (w, h) => { const W = Math.min(w, h * k); return viewOf(pin, w, h, W, W / k).z * w; }, big = pin ? Math.max(wide(long, short), wide(short, long)) : 0; // big: l'amplada de la pàgina amb el seu ajust
+  let W = Math.max(Math.min(short, long * k), Math.min(long, short * k), Math.min(big, short * 2.4)) * dpr; W = Math.max(900, Math.min(W, Math.sqrt(MAXPX * k)));
   const vp = page.getViewport({ scale: W / v.width }), c = el('canvas', { width: Math.round(vp.width), height: Math.round(vp.height) }), g = c.getContext('2d', { alpha: false });
   await page.render({ canvasContext: g, viewport: vp }).promise;
   g.setTransform(1, 0, 0, 1, 0, 0); for (const a of marks) if (a.page === n) draw(g, a, c.width, c.height);
-  try { return { data: await jpeg(c), w: v.width, h: v.height, pin: pins[n] || null }; } finally { c.width = c.height = 0; }
+  try { return { data: await jpeg(c), w: v.width, h: v.height, pin }; } finally { c.width = c.height = 0; }
 }
 const same = (m, r) => !!m && m.pieces.length === r.length && r.every((x, i) => m.pieces[i].sig === x.sig && m.pieces[i].title === x.s.title);
 let queue = Promise.resolve();
@@ -48,14 +48,14 @@ function prepare(c, tell = () => {}, alive = () => true) {
       let set = await store.get('imgs:' + r.sig);
       if (!set) {
         const buf = await store.get('pdf:' + r.s.hash); if (!buf) throw Object.assign(new Error('falta el PDF'), { title: r.s.title });
-        const doc = await openPdf(buf); set = { pages: [] };
+        const book = new Book(null, buf, r.s.pages); set = { pages: [] };
         try {
-          for (let n = 1; n <= doc.numPages; n++) {
+          for (let n = 1; n <= await book.count(); n++) {
             if (!alive()) return null;
-            tell(done + n, total); const { data, ...info } = await paintPage(await doc.getPage(n), n, r);
+            tell(done + n, total); const { data, ...info } = await book.use(async (doc) => paintPage(await doc.getPage(n), n, r));
             firm = (await store.set(`img:${r.sig}:${n}`, data)) && firm; set.pages.push(info);
           }
-        } catch (e) { throw Object.assign(e, { title: r.s.title }); } finally { doc.destroy?.(); }
+        } catch (e) { throw Object.assign(e, { title: r.s.title }); } finally { book.close(); }
         firm = (await store.set('imgs:' + r.sig, set)) && firm;
       }
       done += r.s.pages; pieces.push({ id: r.s.id, title: r.s.title, sig: r.sig, pages: set.pages });
@@ -71,6 +71,7 @@ async function tidy() { // esborra les imatges que ja no fa servir cap concert
 
 /* ---------- Biblioteca: les llistes ---------- */
 export async function initConcerts(h) { hooks = h; list = (await store.get('concerts')) || []; }
+export async function refresh() { const l = await store.peek('concerts'); if (l && !$('conDlg').open && !C) { list = l; renderConcerts(); } }
 export function renderConcerts() {
   $('conBox').hidden = !!lib.filter; $('prodCon').hidden = !lib.filter || !lib.scores.some((s) => s.prod === lib.filter);
   $('conNote').hidden = !!list.length;
@@ -136,9 +137,9 @@ async function load(c, m, again = true) {
   return deck.length && { id: c.id, pieces: m.pieces, deck };
 }
 // Si l'app s'ha tancat a mig concert, es torna a obrir a la mateixa pàgina, tal com estava preparat.
-export async function resume() {
+export async function resume(can) {
   try {
-    const at = await store.get('onstage'); if (!at || Date.now() - at.t > 6 * 36e5) return false;
+    const at = await store.get('onstage'); if (at && !can()) { await store.set('onstage', null); return false; } if (!at || Date.now() - at.t > 6 * 36e5) return false;
     const m = await store.get('stage:' + at.id), c = m && await load({ id: at.id }, m, false); if (!c) return false;
     begin(c, Math.min(at.i, c.deck.length - 1)); return true;
   } catch (e) { console.warn('concert', e); return false; }
@@ -151,38 +152,35 @@ function begin(c, i) {
   for (const d of all('dialog[open]')) d.close();
   C = S.concert = c; ready.clear(); c.i = -1; if (S.tr) S.tr.rest = true; hooks.quiet?.(); // res no busca xarxa mentre es toca
   $('toast').hidden = true; $('concert').hidden = false; $('home').inert = true; window.CapAndroid?.full?.(true);
-  V = null; sheet.replaceChildren(); go(i); bar(true); stage.focus({ preventScroll: true });
+  V = seen = null; sheet.replaceChildren(); go(i); bar(true); stage.focus({ preventScroll: true });
 }
 function end() {
-  if (!C) return; tow.on = false; towTo(); C = S.concert = null; ready.clear(); sheet.replaceChildren(); clearTimeout(barT); store.set('onstage', null);
+  if (!C) return; C = S.concert = null; seen = null; for (const k of [...ready.keys()]) drop(k); sheet.replaceChildren(); clearTimeout(barT); store.set('onstage', null);
   if (S.tr) S.tr.rest = false; $('concert').hidden = true; $('home').inert = false; window.CapAndroid?.full?.(false); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   hooks.done?.();
 }
-async function decode(blob) {
-  let src, url; try { src = await createImageBitmap(blob); } catch { src = new Image(); src.src = url = URL.createObjectURL(blob); await src.decode(); }
-  const c = el('canvas', { width: src.width, height: src.height }); c.getContext('2d', { alpha: false }).drawImage(src, 0, 0); src.close?.(); if (url) URL.revokeObjectURL(url); return c;
-}
+let seen = null; // el dibuix que es veu ara
+function drop(k) { const p = ready.get(k); ready.delete(k); p?.then((x) => { x.out = true; if (x !== seen) free(x); }, () => {}); }
 function sheetOf(i) {
   if (!ready.has(i)) { const p = decode(C.deck[i].blob); p.catch(() => ready.delete(i)); ready.set(i, p); }
   return ready.get(i);
 }
-export function go(i, from) {
+export function go(i) {
   if (!C) return; i = Math.max(0, Math.min(C.deck.length - 1, i)); if (i === C.i) return;
-  const was = C.deck[C.i], d = C.deck[i]; C.i = i; store.set('onstage', { id: C.id, i, t: Date.now() }).catch(() => {}); show();
-  if (tow.on) try { was?.k === d.k ? lead() : towTo(was, from); } catch (e) { console.warn('remolc', e); }
+  C.i = i; store.set('onstage', { id: C.id, i, t: Date.now() }).catch(() => {}); show();
 }
 async function show() {
   const c = C, i = c.i; let cv; label();
   for (let n = 0; !cv && n < 3; n++) { try { cv = await sheetOf(i); } catch (e) { console.warn('pàgina', e); } if (C !== c || c.i !== i) return; }
-  if (!cv) return; V = c.deck[i]; sheet.replaceChildren(cv); sheet.dataset.i = i; home();
-  for (const k of ready.keys()) if (k < i - 1 || k > i + 2) ready.delete(k); // la propera ja està dibuixada abans de demanar-la
+  if (!cv) return void setTimeout(() => { if (C === c && c.i === i) show(); }, 1500); V = c.deck[i]; const old = seen; seen = cv; sheet.replaceChildren(cv.el); if (old !== cv && old?.out) free(old); sheet.dataset.i = i; home();
+  for (const k of ready.keys()) if (k < i - 1 || k > i + 2) drop(k); // la propera ja està dibuixada abans de demanar-la
   for (const k of [i + 1, i - 1, i + 2]) if (k >= 0 && k < c.deck.length) sheetOf(k).catch(() => {});
 }
 // La pàgina es veu com a l'assaig: sencera o amb el zoom que s'hi hagi fixat.
 let P = { x: 0, y: 0, w: 1, h: 1 };
 function home() {
-  if (!V) return; const w = stage.clientWidth, h = stage.clientHeight, k = Math.min(w / V.w, h / V.h), W = V.w * k, H = V.h * k, z = V.pin ? Math.max(1, V.pin.z * w / W) : 1;
-  P = { w: W * z, h: H * z, x: 0, y: 0 }; if (V.pin) { P.x = w / 2 - V.pin.u * P.w; P.y = h / 2 - V.pin.v * P.h; } place();
+  if (!V) return; const w = stage.clientWidth, h = stage.clientHeight, k = Math.min(w / V.w, h / V.h), W = V.w * k, H = V.h * k, pin = V.pin && viewOf(V.pin, w, h, W, H), z = pin ? Math.max(1, pin.z * w / W) : 1;
+  P = { w: W * z, h: H * z, x: 0, y: 0 }; if (pin) { P.x = w / 2 - pin.u * P.w; P.y = h / 2 - pin.v * P.h; } place();
 }
 function place() {
   const w = stage.clientWidth, h = stage.clientHeight, fix = (p, size, room) => size <= room ? (room - size) / 2 : Math.min(0, Math.max(room - size, p));
@@ -190,10 +188,10 @@ function place() {
 }
 new ResizeObserver(home).observe(stage);
 // En tornar a l'app, alguns sistemes han buidat els dibuixos: es refan des de la memòria.
-document.addEventListener('visibilitychange', () => { if (C && document.visibilityState === 'visible') { ready.clear(); show(); } });
+document.addEventListener('visibilitychange', () => { if (C && document.visibilityState === 'visible') { for (const k of [...ready.keys()]) drop(k); show(); } });
 
 const first = (k) => C.deck.findIndex((d) => d.k === k);
-export function piece(d) { if (!C) return; const k = Math.max(0, Math.min(C.pieces.length - 1, C.deck[C.i].k + d)); go(first(k), 'jump'); }
+export function piece(d) { if (!C) return; const k = Math.max(0, Math.min(C.pieces.length - 1, C.deck[C.i].k + d)); go(first(k)); }
 let hit = 0;
 export const act = { next: () => turn(1), prev: () => turn(-1), nextPiece: () => piece(1), prevPiece: () => piece(-1) };
 function turn(d) { const t = performance.now(); if (t - hit < 120) return; hit = t; go(C.i + d); if (!$('cBar').hidden) bar(false); } // un pedal que rebota no passa dues pàgines
@@ -201,7 +199,6 @@ function turn(d) { const t = performance.now(); if (t - hit < 120) return; hit =
 function label() {
   const d = C.deck[C.i], p = C.pieces[d.k]; $('cTitle').textContent = p.title; $('cPage').textContent = `Partitura ${d.k + 1} de ${C.pieces.length} · pàgina ${d.n} de ${p.pages.length}`;
   $('cPrev').disabled = d.k === 0; $('cNext').disabled = d.k === C.pieces.length - 1;
-  const s = lib.scores.find((x) => x.id === p.id); $('cTow').hidden = !S.tr || !s?.code; $('cTow').setAttribute('aria-pressed', tow.on);
 }
 export function bar(on) {
   clearTimeout(barT); $('cBar').hidden = !on; unsure(); if (!on) $('cList').hidden = true; else { label(); barT = setTimeout(() => bar(false), window.__bar ?? 6000); }
@@ -211,7 +208,7 @@ $('cOut').onclick = () => { if ($('cOut').classList.contains('sure')) return end
 $('cPrev').onclick = () => { piece(-1); bar(true); }; $('cNext').onclick = () => { piece(1); bar(true); };
 $('cMenu').onclick = () => {
   const open = $('cList').hidden; bar(true); $('cList').hidden = !open; if (!open) return;
-  $('cList').replaceChildren(...C.pieces.map((p, k) => { const b = el('button', { textContent: `${k + 1}. ${p.title}`, onclick: () => { go(first(k), 'jump'); bar(false); } }); if (k === C.deck[C.i].k) b.setAttribute('aria-current', 'true'); return b; })); $('cList').querySelector('[aria-current]').scrollIntoView({ block: 'center' });
+  $('cList').replaceChildren(...C.pieces.map((p, k) => { const b = el('button', { textContent: `${k + 1}. ${p.title}`, onclick: () => { go(first(k)); bar(false); } }); if (k === C.deck[C.i].k) b.setAttribute('aria-current', 'true'); return b; })); $('cList').querySelector('[aria-current]').scrollIntoView({ block: 'center' });
 };
 $('cList').addEventListener('scroll', () => { if (!$('cBar').hidden && !$('cList').hidden) { clearTimeout(barT); barT = setTimeout(() => bar(false), window.__bar ?? 6000); } });
 $('concert').addEventListener('click', (e) => { if (C && e.target.closest('button')) stage.focus({ preventScroll: true }); }); // el pedal no ha de tornar a prémer cap botó
@@ -231,30 +228,3 @@ const lift = (e) => {
 };
 stage.addEventListener('pointerup', lift); stage.addEventListener('pointercancel', lift);
 
-/* ---------- A remolc, només si es demana ---------- */
-// Es fa servir la sessió de la partitura que sona. En acabar-la, qui passa la pàgina hi deixa «una més que l'última»: qui el segueix va a la següent del seu programa.
-// Qui va a remolc sempre pot passar la pàgina pel seu compte; el proper pas de qui la porta el torna a posar a lloc.
-const tow = { on: false, ses: null, turn: 0 };
-const here = () => C.deck[C.i];
-function lead() { const s = tow.ses; if (s?.driver) s.setPage(here().n); }
-function follow(s, live) {
-  if (!tow.on || tow.ses !== s || s.driver || !C || !tow.seen) return; const n = s.leaderPage, d = here(), last = C.pieces[d.k].pages.length;
-  if (n > last) { if (live && d.k + 1 < C.pieces.length) go(first(d.k + 1), 'tow'); } else if (n >= 1 && n !== d.n) go(first(d.k) + n - 1, 'tow');
-}
-async function towTo(was, from) {
-  const id = ++tow.turn, old = tow.ses, stale = () => id !== tow.turn || !tow.on || !C; tow.ses = null; tow.seen = false;
-  try {
-    if (old?.driver && was && from !== 'jump' && C && here().k === was.k + 1) { old.setPage(C.pieces[was.k].pages.length + 1); for (let n = 0; old.turning && n < 15; n++) await new Promise((r) => setTimeout(r, 100)); }
-  } catch (e) { console.warn('remolc', e); }
-  old?.close(); if (stale()) return;
-  try {
-    const score = lib.scores.find((x) => x.id === C.pieces[here().k].id), saved = score?.code && await store.get('info:' + score.code); if (!saved || !S.tr || stale()) return;
-    const s = new Session(S.tr, score.code, saved.info, saved.my); s.tow = true; s.leaderPage = saved.info.page; await s.loadPersonal(score); if (stale()) return; tow.ses = s;
-    let up = false;
-    s.addEventListener('page', () => { if (s.driverHere) tow.seen = true; follow(s, true); });
-    s.addEventListener('peers', () => { if (s.driverHere && !tow.seen && tow.ses === s) { tow.seen = true; setTimeout(() => follow(s), 500); } });
-    s.addEventListener('status', () => { if (s.online && !up && tow.ses === s && C) lead(); up = s.online; });
-    await s.open(); if (!stale()) lead();
-  } catch (e) { console.warn('remolc', e); }
-}
-$('cTow').onclick = () => { tow.on = !tow.on; if (S.tr) S.tr.rest = !tow.on; towTo(); bar(true); };

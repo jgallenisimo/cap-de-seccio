@@ -14,7 +14,13 @@ export function toast(text, action, run) {
   const [t, b] = $('toast').children; t.textContent = text; b.hidden = !action; b.textContent = action || ''; b.onclick = () => { $('toast').hidden = true; run(); };
   $('toast').hidden = false; clearTimeout(timer); timer = setTimeout(() => $('toast').hidden = true, action ? 7000 : 4500);
 }
-export async function busy(text, fn) { $('busy').firstElementChild.textContent = text; $('busy').hidden = false; try { return await fn(); } finally { $('busy').hidden = true; } }
+// Mentre es llegeix una partitura no es tapa mai: només surt una etiqueta petita. A la biblioteca, si triga, es pot deixar córrer.
+let job = 0;
+export async function busy(text, fn, canStop) {
+  const b = $('busy'), id = ++job, alive = () => id === job; b.firstElementChild.textContent = text; b.classList.toggle('slim', !$('reader').hidden && $('study').hidden); b.lastElementChild.hidden = true; b.hidden = false;
+  const slow = canStop && setTimeout(() => { if (alive()) b.lastElementChild.hidden = false; }, 6000); b.lastElementChild.onclick = () => { job++; b.hidden = true; };
+  try { return await fn(alive); } finally { clearTimeout(slow); if (alive()) b.hidden = true; }
+}
 export function ask(label, value = '') {
   return new Promise((ok) => {
     $('askLab').textContent = label; $('askIn').value = value; let out = null;
