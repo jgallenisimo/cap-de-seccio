@@ -24,6 +24,7 @@ export class Session extends EventTarget {
     this.dec = {};             // què ha fet el músic amb cada anotació del cap (merge.js, fate)
     this.peers = [];
     this.online = false;
+    this.lead = '';            // què se sap del cap: 'ok', 'late', 'gone' o 'wait' (transport.js, channel)
     this.pause = 0;            // després d'un rebuig del servidor, no insistir fins aquesta hora
     this.fresh = false;        // ja tenim una lectura definitiva?
   }
@@ -31,6 +32,12 @@ export class Session extends EventTarget {
   // Pas de pàgina «a remolc»: el porta un sol músic, el cap o l'assistent que el cap ha triat (info.drv = {id, name}).
   get driver() { const d = this.info.drv; return !!this.code && (d ? d.id === this.tr?.me : this.leader); }
   get driverName() { return this.info.drv ? this.info.drv.name || 'l\'assistent' : 'el cap'; }
+  // L'estat que veu el músic. 'on' només si s'ha comprovat: la connexió va, ja s'ha llegit tot i, si no és el cap, el cap també hi és i no té res per enviar.
+  // 'off': tall, d'aquí o del cap; 'alone': hi ha connexió, però el cap no té la partitura oberta; 'wait': encara no se sap.
+  get link() {
+    if (this.dropped || this.failed || (!navigator.onLine && !this.tr?.near?.live)) return 'off'; if (!this.tr || !this.online || !this.fresh) return 'wait'; if (this.leader) return 'on';
+    return { ok: 'on', late: 'off', gone: 'alone', wait: 'wait' }[this.lead || (this.peers.some((p) => !p.me && p.role === 'cap') ? 'ok' : 'gone')];
+  }
   get driverHere() { const d = this.info.drv; return this.online && this.peers.some((p) => !p.me && (d ? p.id === d.id : p.role === 'cap')); }
   fire(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
@@ -59,9 +66,10 @@ export class Session extends EventTarget {
       },
       poke: () => this.reload(),
       peers: (p) => { this.peers = p; this.fire('peers'); },
+      lead: (v) => { this.lead = v; this.fire('status'); },
       online: (v) => { const back = v && !this.online; this.online = v;
         // El canal es refresca sol de tant en tant: només es dona per caigut si dura més de 2 s.
-        if (v) { this.joined = true; this.dropped = false; clearTimeout(this.dropT); this.dropT = 0; } else if ((this.joined || this.tr.state) && !this.dropT) this.dropT = setTimeout(() => { this.dropped = true; this.fire('status'); }, 2000);
+        if (v) { this.joined = true; this.dropped = false; clearTimeout(this.dropT); this.dropT = 0; } else if ((this.joined || this.tr.state) && !this.dropT) this.dropT = setTimeout(() => { this.dropped = true; this.fire('status'); }, this.joined ? 2000 : 8000);
         this.fire('status'); if (back) { this.failed = false; this.flush(); if (this.fresh) this.reload(); } },
     };
     this.stop = this.tr.watch(this.code, {

@@ -7,6 +7,7 @@ import * as store from './store.js';
 import { $, S, el, uid, toast, busy, ask, fail, all } from './ui.js';
 import { lib, marksOf } from './library.js';
 import { Book, decode, free } from './pages.js';
+import { pinOf, viewOf } from './crop.js';
 import { draw } from './geometry.js';
 import { missing } from './rooms.js';
 
@@ -28,12 +29,12 @@ async function recipe(s) { // tot el que fa que les imatges d'una partitura sigu
 }
 const jpeg = (c) => new Promise((ok, no) => c.toBlob((b) => b ? ok(b.arrayBuffer()) : no(new Error('imatge')), 'image/jpeg', .92));
 async function paintPage(page, n, { marks, pins }) {
-  const v = page.getViewport({ scale: 1 }), k = v.width / v.height, { long, short, dpr } = box(), z = pins[n]?.z || 0;
-  let W = Math.max(Math.min(short, long * k), Math.min(long, short * k), Math.min(z * long, short * 2.4)) * dpr; W = Math.max(900, Math.min(W, Math.sqrt(MAXPX * k)));
+  const v = page.getViewport({ scale: 1 }), k = v.width / v.height, { long, short, dpr } = box(), pin = pinOf(pins, n), wide = (w, h) => { const W = Math.min(w, h * k); return viewOf(pin, w, h, W, W / k).z * w; }, big = pin ? Math.max(wide(long, short), wide(short, long)) : 0; // big: l'amplada de la pàgina amb el seu ajust
+  let W = Math.max(Math.min(short, long * k), Math.min(long, short * k), Math.min(big, short * 2.4)) * dpr; W = Math.max(900, Math.min(W, Math.sqrt(MAXPX * k)));
   const vp = page.getViewport({ scale: W / v.width }), c = el('canvas', { width: Math.round(vp.width), height: Math.round(vp.height) }), g = c.getContext('2d', { alpha: false });
   await page.render({ canvasContext: g, viewport: vp }).promise;
   g.setTransform(1, 0, 0, 1, 0, 0); for (const a of marks) if (a.page === n) draw(g, a, c.width, c.height);
-  try { return { data: await jpeg(c), w: v.width, h: v.height, pin: pins[n] || null }; } finally { c.width = c.height = 0; }
+  try { return { data: await jpeg(c), w: v.width, h: v.height, pin }; } finally { c.width = c.height = 0; }
 }
 const same = (m, r) => !!m && m.pieces.length === r.length && r.every((x, i) => m.pieces[i].sig === x.sig && m.pieces[i].title === x.s.title);
 let queue = Promise.resolve();
@@ -178,8 +179,8 @@ async function show() {
 // La pàgina es veu com a l'assaig: sencera o amb el zoom que s'hi hagi fixat.
 let P = { x: 0, y: 0, w: 1, h: 1 };
 function home() {
-  if (!V) return; const w = stage.clientWidth, h = stage.clientHeight, k = Math.min(w / V.w, h / V.h), W = V.w * k, H = V.h * k, z = V.pin ? Math.max(1, V.pin.z * w / W) : 1;
-  P = { w: W * z, h: H * z, x: 0, y: 0 }; if (V.pin) { P.x = w / 2 - V.pin.u * P.w; P.y = h / 2 - V.pin.v * P.h; } place();
+  if (!V) return; const w = stage.clientWidth, h = stage.clientHeight, k = Math.min(w / V.w, h / V.h), W = V.w * k, H = V.h * k, pin = V.pin && viewOf(V.pin, w, h, W, H), z = pin ? Math.max(1, pin.z * w / W) : 1;
+  P = { w: W * z, h: H * z, x: 0, y: 0 }; if (pin) { P.x = w / 2 - pin.u * P.w; P.y = h / 2 - pin.v * P.h; } place();
 }
 function place() {
   const w = stage.clientWidth, h = stage.clientHeight, fix = (p, size, room) => size <= room ? (room - size) / 2 : Math.min(0, Math.max(room - size, p));

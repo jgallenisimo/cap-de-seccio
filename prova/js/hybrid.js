@@ -26,12 +26,12 @@ export class HybridTransport {
       try { this.cloud = await cloud(); break; } catch (e) { console.warn('internet', e); await Promise.race([wait(20000), new Promise((r) => addEventListener('online', r, { once: true }))]); }
     }
     this.cloud.codes = this.wanted; if (this.me !== this.cloud.me) { this.me = this.near.me = this.cloud.me; store.set('device', this.me); if (this.near.live) this.near.enter(); }
-    addEventListener('offline', () => this.setCloud(false)); addEventListener('online', () => this.probe()); setInterval(() => this.probe(), 10000); await this.probe();
+    addEventListener('offline', () => this.setCloud(false)); addEventListener('online', () => this.probe()); document.addEventListener('visibilitychange', () => this.probe()); setInterval(() => this.probe(), 10000); await this.probe();
     this.relist(); if (this.room) this.joinCloud(this.room);
   }
   // Tenir wifi no vol dir tenir internet: es comprova preguntant-ho al servei, i només mentre no se sap que n'hi ha.
   async probe() {
-    if (this.rest || this.cloudUp || this.probing || !navigator.onLine || document.visibilityState !== 'visible') return; this.probing = true;
+    if (this.rest || this.cloudUp || this.probing || !navigator.onLine || (document.visibilityState !== 'visible' && !this.room?.pin)) return; this.probing = true; // el cap pot tenir una altra app al davant i indicacions per enviar
     if (await limit(this.cloud.ping(), 5000).then(() => true, () => false)) this.setCloud(true); this.probing = false;
   }
   setCloud(v) { if (v === !!this.cloudUp) return; this.cloudUp = v; this.say(); if (v) this.onCloud?.(); }
@@ -101,8 +101,8 @@ export class HybridTransport {
   }
 
   // El SDK pot trigar molt a adonar-se d'un tall. Si una escriptura no es confirma, es dona per caigut fins que ho faci.
-  confirm(h, p) {
-    const t = setTimeout(() => { h.cloudUp = false; this.setCloud(false); this.up(h); }, 4000);
+  confirm(h, p, ms = 4000) {
+    const t = setTimeout(() => { if (h.closed) return; h.cloudUp = false; this.setCloud(false); this.up(h); this.cloud.kick(); }, ms); // la connexió vella pot no refer-se mai: se'n fa una de nova
     const back = () => { clearTimeout(t); if (!h.closed && !h.cloudUp) { h.cloudUp = true; this.setCloud(true); this.up(h); this.settle(h); } };
     return p.then(back, (e) => { clearTimeout(t); throw e; });
   }
@@ -114,10 +114,19 @@ export class HybridTransport {
       session: (d) => this.info(h, d), online: (v) => { h.near = v; this.up(h); }, hold: (v) => { h.held = v; this.up(h); }, error() {},
       anns: (list, cached, rev) => this.accept(h, list, rev),
     }, copy, pin);
-    on.online?.(false); if (this.cloud) this.joinCloud(h);
+    if (this.cloud) this.cloud.eager = !!pin; on.online?.(false); if (this.cloud) this.joinCloud(h);
     return () => { if (this.room === h) this.room = null; h.closed = true; h.stopNear(); h.stopCloud?.(); clearInterval(h.timer); };
   }
-  up(h) { if (h.closed) return; h.on.hold?.(!!h.held && !h.near && !h.cloudUp); const v = !!(h.near || h.cloudUp); if (v !== h.up) { h.up = v; h.on.online?.(v); } }
+  up(h) { if (h.closed) return; h.on.hold?.(!!h.held && !h.near && !h.cloudUp); const v = !!(h.near || h.cloudUp); if (v !== h.up) { h.up = v; h.on.online?.(v); } this.lead(h); }
+  // Què se sap del cap, pel camí que sigui: a la wifi local ho diu el servidor; per internet, els seus batecs (firebase.js, channel).
+  lead(h) { const c = h.chans; let v = h.near && c.nearCap ? 'ok' : h.cloudUp ? c.cap || 'wait' : h.near ? 'gone' : 'wait'; if (v === 'gone' && c.nearLost) v = 'late'; if (!h.closed && v !== h.lead) { h.lead = v; c.on?.lead?.(v); } }
+  // El cap ja ho té tot a internet? Mentre no, no fa batec: qui el rep ha de poder confiar que no li falta res.
+  clear(h) { return !h.pin || (!!h.settled && !h.settling && !h.flying && !(h.seen && newer(h.copy().anns, (h.seen.list || []).map(norm).filter(Boolean)).length)); }
+  // Fa estona que no arriba res del cap: si internet no contesta, el tall és d'aquí i es torna a connectar.
+  async check(h) {
+    if (h.closed || !h.cloudUp) return; if (await limit(this.cloud.ping(), 5000).then(() => true, () => false) || h.closed || !h.cloudUp) return;
+    h.cloudUp = false; this.setCloud(false); this.up(h); this.cloud.kick();
+  }
   // Una dada antiga d'un camí endarrerit no fa tornar enrere el que ja se sap per l'altre.
   info(h, d) { if (h.closed) return; if ((d.ir || 0) < (h.ir || 0)) { const { page, pt } = d; return h.on.session({ page, pt }); } h.ir = d.ir || 0; const { rev, ...x } = d; if (typeof x.pdf !== 'object' && typeof h.pdf === 'object') x.pdf = h.pdf; h.pdf = x.pdf; h.on.session(x); }
   accept(h, list, rev = 0) {
@@ -126,7 +135,7 @@ export class HybridTransport {
     if (h.pin) { clearTimeout(h.lag); h.lag = setTimeout(() => { if (h.closed || !this.near.live || !n?.map) return; n.srv < h.rev ? this.near.enter() : this.near.push(n); }, 1500); }
   }
   async joinCloud(h) {
-    await h.start; if (h.closed || h.stopCloud) return;
+    await h.start; if (h.closed || h.stopCloud) return; this.cloud.eager = !!h.pin;
     h.stopCloud = this.cloud.watch(h.code, {
       online: (v) => { h.cloudUp = v; this.setCloud(v); this.up(h); if (v) this.settle(h); },
       session: (d, cached) => { if (!cached) this.info(h, d); },
@@ -173,9 +182,11 @@ export class HybridTransport {
   async channel(code, meta, on) {
     const h = this.room, peers = { near: [], cloud: [] }, c = h.chans = { on, meta };
     c.peers = (k) => (l) => { peers[k] = l; if (h.closed) return; const m = new Map(); for (const p of [...peers.near, ...peers.cloud]) if (!m.has(p.id)) m.set(p.id, p); on.peers([...m.values()].sort((a, b) => (b.role === 'cap') - (a.role === 'cap'))); };
-    c.near = await this.near.channel(code, meta, { peers: c.peers('near'), online: (v) => { if (!v) c.peers('near')([]); } });
+    const nearPeers = c.peers('near'), hear = (l) => { const was = c.nearCap; c.nearCap = l.some((p) => !p.me && p.role === 'cap'); if (c.nearCap) c.nearLost = false; else if (was) c.nearLost = !h.cloudUp || !c.cap || c.cap === 'gone'; // no se sap si ha plegat o si se li ha tallat: es diu
+      nearPeers(l); this.lead(h); };
+    c.near = await this.near.channel(code, meta, { peers: hear, online: (v) => { if (!v) hear([]); } });
     if (this.cloud) this.cloudChan(h);
     return { emit() {}, meta(m) { c.meta = m; c.near.meta(m); c.cloud?.meta(m); }, leave() { c.left = true; c.near.leave(); c.cloud?.leave(); } };
   }
-  async cloudChan(h) { const c = h.chans; if (c.cloud || c.busy) return; c.busy = true; const ch = await this.cloud.channel(h.code, c.meta, { peers: c.peers('cloud'), online() {} }); if (c.left) ch.leave(); else c.cloud = ch; }
+  async cloudChan(h) { const c = h.chans; if (c.cloud || c.busy) return; c.busy = true; const ch = await this.cloud.channel(h.code, c.meta, { peers: c.peers('cloud'), lead: (v) => { c.cap = v; this.lead(h); }, beat: (p) => { if (h.cloudUp && h.pin) this.confirm(h, p, 7000).catch(() => {}); }, clear: () => this.clear(h), check: () => this.check(h) }); if (c.left) ch.leave(); else c.cloud = ch; }
 }

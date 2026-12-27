@@ -1,5 +1,5 @@
 /* Aspecte comú amb Purgatònic i Assistent d'estudi: lletra Jost, negre i grisos. Aquí l'accent és el lila suau. */
-:root{color-scheme:dark;--bg:#000;--card:#111;--panel:#0b0b0b;--line:#2a2a2a;--edge:#3d3d3d;--ink:#f4f2f0;--dim:#a3a3a3;--act:#b9a0ea;--on:#111;--soft:#2a2338;--private:#8ff0a4;--paper:#f4f2f0;--warn:#ffc46b}
+:root{color-scheme:dark;--bg:#000;--card:#111;--panel:#0b0b0b;--line:#2a2a2a;--edge:#3d3d3d;--ink:#f4f2f0;--dim:#a3a3a3;--act:#b9a0ea;--on:#111;--soft:#2a2338;--private:#8ff0a4;--paper:#f4f2f0;--warn:#ffc46b;--off:#ff9a4d}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html,body{height:100%;margin:0;overscroll-behavior:none}
@@ -45,16 +45,16 @@ h1{font-size:20px;font-weight:600;line-height:1.2}
 #reader.private::after{content:"";position:absolute;inset:0;border:7px solid var(--private);pointer-events:none;z-index:5}
 #reader.private{background:#000}
 #bar{display:flex;align-items:center;height:48px;padding:0 6px;background:var(--panel);flex:none;gap:2px}
-#reader:not(.edit) #bar{position:absolute;z-index:4;top:env(safe-area-inset-top);left:env(safe-area-inset-left);right:env(safe-area-inset-right);background:#0b0b0bf2;border-bottom:1px solid var(--line)}
-.quiet #bar,.quiet .dock{display:none}
-/* Tocant sense barra: només dos punts en un racó. Lila, marques noves del cap; ambre, sense connexió. */
-#mini{position:absolute;z-index:3;top:calc(6px + env(safe-area-inset-top));right:calc(6px + env(safe-area-inset-right));display:none;gap:5px;pointer-events:none}.quiet #mini{display:flex}
-#mini i{width:9px;height:9px;border-radius:50%;background:var(--act);box-shadow:0 0 0 1.5px #0008}#mini i:last-child{background:var(--warn)}
+/* La barra es veu sempre i té el seu lloc: no tapa la partitura. Tocant, els botons s'apaguen una mica i l'estat no. */
+#bar{border-bottom:2px solid var(--line)}.cut #bar{border-color:var(--off)}
+#bar .ic,#penBtn,#pageNo{transition:opacity .3s}.quiet #bar :is(.ic,#penBtn,#pageNo){opacity:.6}
+.quiet .dock{display:none}
 .ic{width:44px;height:44px;flex:none;display:inline-grid;place-items:center;background:none;border:0;border-radius:12px;padding:0}
 svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.f{fill:currentColor;stroke:none}
 .ic[aria-pressed=true]{background:var(--ink);color:var(--on)}
 #pageNo{min-width:52px;height:44px;border:0;background:none;font-variant-numeric:tabular-nums;font-weight:600}
-#status{font-size:14px;color:var(--dim);padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#status.bad{color:var(--warn)}
+#status{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--dim);padding:0 6px;white-space:nowrap;overflow:hidden}#status b{flex:none;font-size:13px;letter-spacing:.04em;padding:2px 8px;border-radius:8px;border:1px solid var(--edge)}#status span{overflow:hidden;text-overflow:ellipsis}#status.bad{color:var(--warn)}
+#status.on b{color:var(--private);border-color:currentColor}#status.off{color:var(--off)}#status.off b{background:var(--off);border-color:var(--off);color:var(--on)}
 #penBtn{display:flex;align-items:center;gap:6px;height:40px;padding:0 12px;border:0;border-radius:12px;background:var(--card);font-weight:600}#penBtn[aria-pressed=true]{background:var(--ink);color:var(--on)}
 #mode{display:flex;align-items:center;gap:7px;height:36px;padding:0 12px 0 9px;border:0;border-radius:12px;background:var(--act);color:var(--on);font-weight:600;font-size:15px;margin-right:4px;flex:none}
 #mode i{display:grid}#mode svg{width:22px;height:22px}
@@ -90,10 +90,11 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 @media(min-width:621px) and (max-width:900px) and (orientation:portrait){#free{gap:2px 10px}#sizeIn{width:90px}#prevPg{margin-right:4px}#nextPg{margin-left:4px}}
 @media(max-width:620px){
   #reader{--s:40px}#bar{padding:0 2px;gap:0}#bar .ic{width:36px}#penBtn{padding:0 9px}#penBtn span{display:none}#pageNo{min-width:40px;padding:0;font-size:15px;flex:1}#bar .grow{display:none}
-  #status:not(.bad){display:none}#status.bad{flex:none;width:12px;height:12px;border-radius:50%;padding:0;margin:0 4px;font-size:0;background:var(--warn)}
   #mode{width:38px;padding:0;justify-content:center;margin:0 2px 0 0}#mode span{display:none}#eye{display:none}
   .dock{gap:0;padding:2px 4px}#quick{gap:3px;width:100%}#quick button{flex:1 1 0;width:0;height:44px}#quick svg{width:28px;height:28px}
 }
+/* Si és estreta, l'estat té una línia per a ell sol: no pot quedar mai tallat ni amagat. */
+@media(max-width:760px){#bar{flex-wrap:wrap;height:auto}#status{order:-1;flex:1 0 100%;height:24px;justify-content:center;font-size:13px}#status:empty{display:none}#status b{padding:0 8px;font-size:12px}}
 @media(min-width:621px) and (min-height:501px){#colors .any[aria-pressed=true] i{width:28px;height:28px;border:2px solid #777;box-shadow:none}}
 /* Mòbil: eines i colors en una fila i símbols a l'altra. La goma ja és a la barra, i el gruix, a la finestra del color. */
 @media(max-width:620px),(max-height:500px){
@@ -108,6 +109,12 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 @media(max-width:620px) and (orientation:landscape){#body{grid-template:minmax(0,1fr)/auto minmax(0,1fr) auto;grid-template-areas:"f s m"}.dock{flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;overflow-y:auto}}
 #chips{position:absolute;left:0;right:0;bottom:12px;display:flex;flex-wrap:wrap;gap:10px;justify-content:center;pointer-events:none}
 .chip{pointer-events:auto;min-height:46px;padding:0 18px;border:0;border-radius:23px;font-weight:600;box-shadow:0 3px 14px #0007;background:var(--ink);color:var(--on)}
+
+/* Ajustar la pàgina a la pantalla */
+#cropBar{display:flex;flex-wrap:wrap;gap:8px;padding:8px;background:var(--panel);flex:none}#cropBar .btn{min-height:44px;padding:6px 14px}
+#crop{position:absolute;inset:0;overflow:hidden;touch-action:none;z-index:2}#cropBox{position:absolute;border:3px solid var(--act);box-shadow:0 0 0 9999px #000a}
+#cropBox i{position:absolute;width:22px;height:22px;border-radius:50%;background:var(--act);border:2px solid #fff}#cropBox i:nth-child(-n+2){top:-12px}#cropBox i:nth-child(n+3){bottom:-12px}#cropBox i:nth-child(odd){left:-12px}#cropBox i:nth-child(even){right:-12px}
+@media(max-width:620px){#cropBar .grow{display:none}#cropBar .btn{flex:1 1 auto;padding:6px 8px}}
 
 /* Diàlegs */
 dialog{border:1px solid var(--line);padding:0;background:var(--panel);color:var(--ink);border-radius:12px;width:min(94vw,460px);max-width:none;max-height:90vh;overflow:auto}

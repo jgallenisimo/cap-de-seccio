@@ -6,7 +6,7 @@
 //   write(code, [{id, ann}]): desa un lot d'indicacions, també les esborrades (ann.del, vegeu merge.js); es pot repetir sense perill
 //   me: identificador d'aquest dispositiu, el mateix que surt a la llista de presents
 //   putPdf(code, hash, blob) → ref         getPdf(code, ref) → ArrayBuffer
-//   channel(code, meta, {ann, del, page, poke, peers, online}) → {emit(tema, dades), meta(meta), leave()}
+//   channel(code, meta, {ann, del, page, poke, peers, online, lead?}) → {emit(tema, dades), meta(meta), leave()}
 //   rooms(fn) → aturar()  (opcional: avisa amb la llista d'assajos [{code, name, title, sec, by, t, closed, n?, lead?}])
 //   listAnns(code) → [ann]  (opcional: només si el flux pot perdre canvis)
 

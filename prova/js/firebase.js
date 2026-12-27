@@ -7,7 +7,10 @@ import { getFirestore, connectFirestoreEmulator, doc, collection, getDoc, getDoc
 
 const LISTED = ['name', 'title', 'sec', 'by', 't', 'closed', 'prod'];
 const PART = 900_000, MAX = 25e6;
-const BEAT = 5 * 60_000; // presència: poques escriptures per no gastar la quota gratuïta
+const BEAT = 5 * 60_000; // presència dels músics: poques escriptures per no gastar la quota gratuïta
+// El batec del cap: cada PACE, si hi ha algú més, i només quan tot el que ha fet ja és al servidor. Qui el rep sap que ho té tot; si en passen LATE sense cap, és que no està sincronitzat amb el cap.
+// Amb 10 dispositius i 3 hores són unes 1.350 escriptures i 13.500 lectures (el pla gratuït en dona 20.000 i 50.000 al dia).
+const PACE = 8000, LATE = 15000, ALONE = 30000;
 
 // Els punts viatgen com a text: una llista de números crearia milers d'entrades d'índex.
 const pack = (a) => ({ ...a, ...(a.pts && { pts: a.pts.join(' ') }), ...(a.d && { d: JSON.stringify(a.d) }) });
@@ -89,13 +92,15 @@ export class FirebaseTransport {
     const err = (e) => on.error({ code: e.code });
     // Després d'un tall, el SDK pot trigar fins a un minut a tornar-ho a provar. Aquí se l'hi empeny abans, cada cop més espaiat per no tallar una connexió lenta.
     let up = false, wait = 5, n = 0; const again = () => { wait = 5; n = 0; };
-    const push = setInterval(() => { if (up || !navigator.onLine || document.visibilityState !== 'visible') return again(); if (++n < wait) return; n = 0; wait = Math.min(wait * 2, 40); disableNetwork(this.fs).then(() => enableNetwork(this.fs)).catch(() => {}); }, 1000);
+    const push = setInterval(() => { if (up || !navigator.onLine || (document.visibilityState !== 'visible' && !this.eager)) return again(); if (++n < wait) return; n = 0; wait = Math.min(wait * 2, 40); this.kick(); }, 1000);
+    const now = () => { if (!up && navigator.onLine && document.visibilityState === 'visible') { again(); this.kick(); } }; addEventListener('online', now); document.addEventListener('visibilitychange', now);
     // Les marques i la revisió són dues lectures; el SDK les dona del mateix moment, una darrere l'altra. S'avisa un sol cop, amb totes dues.
     let d, q, soon; const both = () => { soon ??= setTimeout(() => { soon = undefined; if (!d || !q) return; const cached = d.metadata.fromCache || q.metadata.fromCache || d.metadata.hasPendingWrites || q.metadata.hasPendingWrites; on.anns(q.docs.map((x) => unpack(x.data())), cached, d.data()?.rev || 0, d.exists() ? d.data() : null); }); };
     const u1 = onSnapshot(this.at(code), live, (s) => { d = s; up = !s.metadata.fromCache; on.online?.(up); if (s.exists()) { this.groups.set(code, s.data().group); on.session(s.data(), s.metadata.fromCache); } both(); }, err);
     const u2 = onSnapshot(this.anns(code), live, (s) => { q = s; both(); }, err);
-    return () => { u1(); u2(); clearInterval(push); clearTimeout(soon); };
+    return () => { u1(); u2(); clearInterval(push); clearTimeout(soon); removeEventListener('online', now); document.removeEventListener('visibilitychange', now); };
   }
+  kick() { return disableNetwork(this.fs).then(() => enableNetwork(this.fs)).catch(() => {}); }
 
   async putPdf(code, hash, blob) {
     if (blob.size > MAX) throw { code: 'too_large' };
@@ -112,18 +117,50 @@ export class FirebaseTransport {
     return out.buffer;
   }
 
+  // on: peers(llista); lead(estat del cap: 'ok' | 'late' no en sabem res | 'gone' no hi és | 'wait' encara no se sap); beat(promesa): un batec enviat, per saber si hi ha connexió de debò;
+  // clear(): tot el que ha fet el cap ja és al servidor?; check(): fa estona que no se sap res del cap, cal mirar si el tall és d'aquí.
   async channel(code, meta, on) {
-    const me = this.at(code, 'people', this.uid);
-    const beat = () => setDoc(me, { name: (meta.name || '').slice(0, 30), role: meta.role, tow: meta.tow, t: Date.now() }).catch(() => {});
-    let last = [];
-    const tell = () => on.peers(last.filter((p) => p.me || Date.now() - p.t < BEAT * 2.2).sort((a, b) => (a.role === 'cap' ? 0 : 1) - (b.role === 'cap' ? 0 : 1)));
-    beat();
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') beat(); tell(); }, BEAT);
-    const stop = onSnapshot(collection(this.fs, 'sessions', code, 'people'), (q) => { last = q.docs.map((d) => ({ me: d.id === this.uid, id: d.id, tow: !!d.data().tow, name: String(d.data().name || ''), role: d.data().role, t: d.data().t })); tell(); }, () => {});
+    const me = this.at(code, 'people', this.uid), caps = new Map(), known = new Map(), cap = () => meta.role === 'cap', now = () => performance.now();
+    let last = [], flying = false, sent = -1e9, soon = true, said, asked = -1e9, left = false;
+    const beat = () => {
+      flying = true; soon = false; sent = now();
+      const p = setDoc(me, { name: (meta.name || '').slice(0, 30), role: meta.role, tow: meta.tow, t: Date.now() }); on.beat?.(p); p.catch(() => {}).finally(() => { flying = false; });
+    };
+    const here = (p) => p.me || Date.now() - p.t < BEAT * 2.2;
+    const tell = () => on.peers(last.filter(here).sort((a, b) => (a.role === 'cap' ? 0 : 1) - (b.role === 'cap' ? 0 : 1)));
+    // Un batec compta si segueix de prop l'anterior: després d'un tall, el primer que arriba pot ser vell. Aleshores es fa un senyal al cap, que contesta de seguida.
+    const listen = () => {
+      const t = now(), there = new Set();
+      for (const p of last) if (p.role === 'cap' && !p.me) {
+        const c = caps.get(p.id); there.add(p.id);
+        if (!c) { if (here(p)) caps.set(p.id, { t: p.t, at: t, since: t, ok: false }); } else if (c.t !== p.t) { const near = t - c.at < LATE; Object.assign(c, { t: p.t, at: t, ok: near }); if (!near) soon = true; }
+      }
+      for (const id of caps.keys()) if (!there.has(id)) caps.delete(id);
+    };
+    const lead = () => {
+      const t = now(), l = [...caps.values()]; for (const c of l) if (t - c.at > LATE) c.ok = false;
+      const v = !l.length ? 'gone' : l.every((c) => c.ok) ? 'ok' : l.some((c) => !c.ok && t - c.since > LATE) ? 'late' : 'wait';
+      if (v !== said) { said = v; on.lead?.(v); if (v === 'late') asked = -1e9; }
+      if (!cap() && (v === 'late' || v === 'gone') && document.visibilityState === 'visible' && t - asked > (v === 'late' ? 30000 : 60000)) { if (asked < 0 && v === 'gone') asked = t; else { asked = t; on.check?.(); } }
+    };
+    const step = () => {
+      if (left) return; if (heard) lead(); if (flying) return;
+      const wait = soon ? 1500 : !cap() ? BEAT : last.some((p) => !p.me && here(p)) ? PACE : ALONE;
+      if (now() - sent >= wait && (cap() ? on.clear?.() ?? true : soon || document.visibilityState === 'visible')) beat();
+    };
+    let heard = false; beat();
+    const timer = setInterval(step, 1000), slow = setInterval(tell, BEAT);
+    const stop = onSnapshot(collection(this.fs, 'sessions', code, 'people'), (q) => {
+      last = q.docs.map((d) => ({ me: d.id === this.uid, id: d.id, tow: !!d.data().tow, name: String(d.data().name || ''), role: d.data().role, t: d.data().t }));
+      if (!q.metadata.fromCache) { heard = true; listen(); lead(); }
+      // El cap contesta de seguida als músics que entren o que tornen.
+      for (const p of last) { if (cap() && !p.me && p.role !== 'cap' && known.get(p.id) !== p.t) soon = true; known.set(p.id, p.t); }
+      tell(); step();
+    }, () => {});
     const bye = () => { deleteDoc(me).catch(() => {}); };
-    const back = (e) => e.persisted && beat();
-    addEventListener('pagehide', bye); addEventListener('pageshow', back);
+    const back = (e) => { if (e.persisted) soon = true; }, seen = () => { if (document.visibilityState === 'visible') { soon = true; step(); } };
+    addEventListener('pagehide', bye); addEventListener('pageshow', back); document.addEventListener('visibilitychange', seen);
     // Les anotacions i la pàgina ja arriben al moment pel flux de la base de dades: no cal cap altre canal.
-    return { emit() {}, meta(m) { meta = m; beat(); }, leave() { clearInterval(timer); stop(); removeEventListener('pagehide', bye); removeEventListener('pageshow', back); bye(); } };
+    return { emit() {}, meta(m) { meta = m; soon = true; step(); }, leave() { left = true; clearInterval(timer); clearInterval(slow); stop(); removeEventListener('pagehide', bye); removeEventListener('pageshow', back); document.removeEventListener('visibilitychange', seen); bye(); } };
   }
 }

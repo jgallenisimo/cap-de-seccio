@@ -6,6 +6,7 @@ import { Book, warm, sweep, shedPics } from './pages.js';
 import { Session, limit, keys } from './session.js';
 import { initTools, choose, swapEraser, T } from './tools.js';
 import * as R from './reader.js';
+import { cropping } from './crop.js';
 import { lib, loadLibrary, renderLibrary, importFiles, addScore, saveScore, openExport, link, keepProd, openProd, prodNow, refresh } from './library.js';
 import { pickSection, secLong, secName, capOf } from './sections.js';
 import { initRooms, renderRooms, watchRooms, roomName, prodOf } from './rooms.js';
@@ -51,7 +52,7 @@ async function boot() {
   if (local && !window.CapAndroid) sameAddress();
   window.__ready = true; $('rescue').hidden = true; calm(); store.onOther(elsewhere); idleWork();
   online = connect().catch((e) => { console.warn(e); return null; }).then((tr) => {
-    S.tr = tr; if (tr && S.concert) tr.rest = true; if (tr?.groups) { tr.codes = S.codes; tr.groupFor = async (info) => { const p = lib.prods.find((x) => x.id === info.prod); return p ? groupOf(await codeFor(p)) : null; }; }
+    S.tr = tr; if (tr && S.concert) tr.rest = true; if (tr?.groups && config) { const e = window.__firebase?.emulator; store.set('sync', { projectId: config.projectId, apiKey: config.apiKey, store: e ? `http://127.0.0.1:${e.firestore}` : 'https://firestore.googleapis.com', auth: e ? `http://127.0.0.1:${e.auth}/securetoken.googleapis.com` : 'https://securetoken.googleapis.com' }); } // el que li cal a sw.js per enviar if (tr?.groups) { tr.codes = S.codes; tr.groupFor = async (info) => { const p = lib.prods.find((x) => x.id === info.prod); return p ? groupOf(await codeFor(p)) : null; }; }
     if (tr?.state) tr.state((v, text) => { $('net').textContent = text || (v ? 'A punt, sense internet' : 'Tornant a connectar…'); $('nearBtn').hidden = !tr.near?.direct || tr.near.live || !!tr.cloudUp; nearUi(); if (v) S.publish(); if (!S.ses) renderRooms(); }); else $('net').textContent = tr ? 'Connectat' : 'Sense connexió. Les partitures del dispositiu funcionen igualment.';
     if (tr?.catchUp) { tr.onCloud = catchUp; if (tr.cloudUp) catchUp(); }
     if (tr && S.ses?.code) { S.ses.attach(tr); status(); }
@@ -136,7 +137,7 @@ async function start(score, buf, doc, saved) {
   // La còpia de referència s'obre amb les anotacions que ja hi ha posades; només fan pampallugues les que arriben després.
   if (score.layer && !score.seeded) ses.addEventListener('shared', function first() { if (!ses.fresh) return; ses.removeEventListener('shared', first); score.seeded = true; R.takeAll(ses); saveScore(); });
   ses.addEventListener('shared', () => { R.paint(); R.chips(); });
-  ses.addEventListener('status', status); ses.addEventListener('peers', peers);
+  ses.addEventListener('status', () => { status(); later(); }); ses.addEventListener('peers', peers);
   ses.addEventListener('trouble', (e) => { ses.problem = { quota_exceeded: 'No queda espai per desar més anotacions compartides.', 'resource-exhausted': 'S\'ha arribat al límit diari gratuït. Els canvis queden desats aquí i s\'enviaran més tard.', 'permission-denied': 'Aquest dispositiu ja no té permís de cap de secció. Torna a entrar amb la clau.' }[e.detail?.code] || 'La sincronització s\'ha aturat. Les teves anotacions són desades aquí.'; status(); });
   ses.addEventListener('page', (e) => { if (S.tow && !ses.driver && !ses.stale(S.turned)) R.go(ses.toLocal(e.detail.page), true); });
   ses.addEventListener('info', (e) => {
@@ -165,7 +166,7 @@ function leave() {
 // El botó «enrere» d'Android tanca el diàleg o torna a la biblioteca, però no tanca l'app. Tocant, el mateix gest pot sortir sol en lliscar des de la vora:
 // el primer només ensenya la barra; per sortir de la partitura en cal un altre.
 try { history.pushState({ app: 1 }, ''); } catch { /* no permès */ }
-addEventListener('popstate', () => { const d = document.querySelector('dialog[open]'); if (S.concert) Concert.bar(true); else if (d) d.close(); else if (S.study) Study.close(); else if (S.ses) { T.tool ? choose(null) : document.body.classList.contains('quiet') ? R.bar(true) : leave(); } else if (lib.filter) { lib.filter = null; renderLibrary(); } try { history.pushState({ app: 1 }, ''); } catch { /* no permès */ } });
+addEventListener('popstate', () => { const d = document.querySelector('dialog[open]'); if (S.concert) Concert.bar(true); else if (d) d.close(); else if (S.study) Study.close(); else if (S.ses) { cropping() ? $('cropNo').click() : T.tool ? choose(null) : document.body.classList.contains('quiet') ? R.bar(true) : leave(); } else if (lib.filter) { lib.filter = null; renderLibrary(); } try { history.pushState({ app: 1 }, ''); } catch { /* no permès */ } });
 
 /* ---------- Sessions compartides ---------- */
 // Crear una producció: només el nom, i després el cap hi afegeix les partitures que vol. Cada partitura compartida és una sessió:
@@ -300,15 +301,17 @@ function status() {
   const s = S.ses; if (!s) return; const unread = !s.read && 'No es poden llegir les anotacions';
   $('pageNo').classList.toggle('drives', !!s.info.drv && s.driver);
   $('tow').hidden = !s.code || s.driver; $('tow').setAttribute('aria-pressed', S.tow);
-  const sec = S.score.sec ? S.score.sec + ' · ' : '';
   $('mDisk').hidden = !unsaved; $('mDisk').textContent = $('diskNote').textContent;
-  const bad = unread || unsaved; if (!s.code || bad) { $('status').textContent = bad || said || S.score.sec || ''; $('status').className = bad ? 'bad' : ''; $('miniOff').hidden = !bad; return; }
-  const n = new Set(s.outbox.map((o) => o.id)).size, off = (!navigator.onLine && !local && !s.tr?.near) || !s.tr || s.dropped || s.failed, towed = s.peers.filter((p) => p.tow && !p.me).length;
-  const text = s.problem && n ? 'No s\'envia' : n && off ? `Sense connexió · ${n} per enviar` : s.hold ? 'Esperant el cap' : off ? 'Sense connexió' : n ? 'Enviant…' : sec + (S.tow && !s.driver ? 'A remolc' : s.driver && towed ? `Passes la pàgina a ${towed}` : 'En directe');
-  $('status').textContent = off || s.hold ? text : said || text; $('status').className = off || s.hold || (s.problem && n) ? 'bad' : '';
-  $('miniOff').hidden = !$('status').className;
-  $('mNet').textContent = (s.problem && n && s.problem) || (s.hold ? 'Aquest servidor encara no té la partitura. S\'hi posarà quan entri el cap; mentrestant tot el que tens continua aquí.' : off ? 'Sense connexió. Pots continuar tocant i anotant: tot s\'enviarà sol quan torni.' : '');
+  const bad = unread || unsaved, put = (state, word, text) => { $('status').className = state; $('status').replaceChildren(...(word ? [el('b', { textContent: word })] : []), ...(text ? [el('span', { textContent: text })] : [])); $('reader').classList.toggle('cut', state === 'off'); };
+  if (!s.code) return put(bad ? 'bad' : '', '', bad || said || S.score.sec || '');
+  // Tres estats, i «connectat» només quan s'ha comprovat (session.js, link).
+  const n = new Set(s.outbox.map((o) => o.id)).size, link = s.hold ? 'off' : s.link, towed = s.peers.filter((p) => p.tow && !p.me).length, own = s.dropped || s.failed || !s.online, sec = S.score.sec || '';
+  const word = { on: 'CONNECTAT', wait: 'CONNECTANT' }[link] || 'DESCONNECTAT', many = n ? `${n} per enviar` : '';
+  const text = s.problem && n ? 'No s\'envia' : s.hold ? 'Esperant el cap' : link === 'off' ? many || (own ? 'Sense connexió' : 'No arriba res del cap') : link === 'alone' ? 'El cap no hi és' : link === 'wait' ? many : said || (n ? 'Enviant…' : S.tow && !s.driver ? 'A remolc' : s.driver && towed ? `Passes la pàgina a ${towed}` : sec);
+  put(link, word, bad || text);
+  $('mNet').textContent = (s.problem && n && s.problem) || (s.hold ? 'Aquest servidor encara no té la partitura. S\'hi posarà quan entri el cap; mentrestant tot el que tens continua aquí.' : link !== 'off' ? '' : own ? 'Sense connexió. Pots continuar tocant i anotant: tot s\'enviarà sol quan torni.' : 'Tu tens connexió, però fa estona que no arriba res del dispositiu del cap. Pots continuar tocant i anotant: les seves marques arribaran soles quan torni.');
 }
+S.say = say;
 const who = (p) => p.name || (p.role === 'cap' ? capOf(S.score.sec) : 'Músic').replace(/^./, (c) => c.toUpperCase());
 function peers() {
   const s = S.ses; if (!s) return;
@@ -414,6 +417,13 @@ $('pdfNew').onchange = (e) => { const f = [...e.target.files]; e.target.value = 
 addEventListener('online', () => { status(); S.publish(); }); addEventListener('offline', status);
 // Després de tocar un botó, el focus torna a la partitura perquè el pedal no el torni a prémer.
 addEventListener('click', (e) => { if (S.ses && e.detail && e.target.closest('button') && !document.querySelector('dialog[open]')) $('stage').focus({ preventScroll: true }); });
+// Amb una altra app al davant, el sistema atura aquesta. Si queden indicacions del cap per enviar, es demana al navegador que les enviï quan hi hagi connexió (sw.js).
+// Cal un navegador amb «background sync»: Chrome d'Android, sí; Safari, no. Si no n'hi ha, s'envien en tornar a l'app.
+let askedT = 0; function later() {
+  if (!S.ses?.leader || !S.ses.outbox.length || (navigator.onLine && document.visibilityState === 'visible') || Date.now() - askedT < 1000) return; askedT = Date.now();
+  navigator.serviceWorker?.ready.then((r) => r.sync?.register('indicacions')).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { askedT = 0; later(); } }); addEventListener('offline', () => setTimeout(later, 50));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.ses?.code) { if (S.ses.fresh) S.ses.reload(); S.ses.flush(); } });
 boot().catch((e) => { console.error(e); window.__rescue?.(e); $('net').textContent = 'L\'app no ha arrencat bé. Tanca-la del tot i torna-la a obrir.'; });
 

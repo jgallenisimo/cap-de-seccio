@@ -119,7 +119,7 @@ export function draw(ctx, a, W, H, halo = 0) {
 }
 
 // Punts representatius (en píxels) per saber si la goma toca l'anotació.
-function outline(a, W, H) {
+export function outline(a, W, H) {
   const out = [];
   for (const p of primitives(a, W, H, measureScreen)) {
     if (p.text != null) {

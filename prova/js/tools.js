@@ -6,13 +6,13 @@ import { SYMBOLS, DYNAMICS, WORDS, simplify } from './geometry.js';
 const COLORS = [['Blau', '#1f5fd0'], ['Vermell', '#d92b1f'], ['Blanc', '#ffffff'], ['Negre', '#141414'], ['Verd', '#1d8f3c'], ['Groc', '#f7d400'], ['Taronja', '#f28c00'], ['Lila', '#8a3ab9'], ['Rosa', '#e0177d'], ['Marró', '#7a4a21'], ['Gris', '#7d8480'], ['Turquesa', '#008c95']];
 const QUICK = ['avall', 'amunt', '1', '2', '3', '4', 'polze'];
 // Mides en mil·límetres reals de la pàgina: [mínim, màxim, inicial]
-const RANGE = { pen: [.2, 20, .5], shape: [.2, 20, .6], text: [2, 20, 4], symbol: [2, 30, 7], hairpin: [.2, 3, .5] };
+const RANGE = { pen: [.2, 20, .5], shape: [.2, 20, .6], text: [2, 20, 4], symbol: [2, 30, 7], hairpin: [.2, 3, .5], eraser: [2, 40, 7] };
 
 export const T = { tool: null, sym: 'avall', custom: null, extra: 'respiracio', color: { free: '#1f5fd0', music: '#1f5fd0' }, more: { free: '#141414', music: '#141414' }, size: Object.fromEntries(Object.entries(RANGE).map(([k, v]) => [k, v[2]])), customs: [] };
 let last = 'pen'; // l'eina a què es torna en deixar la goma
 export const section = (t = T.tool === 'eraser' ? last : T.tool) => t === 'symbol' || t === 'hairpin' ? 'music' : 'free';
-const KIND = { arrow: 'shape', circle: 'shape', eraser: null };
-const kind = () => !T.tool ? null : T.tool in KIND ? KIND[T.tool] : T.tool;
+const KIND = { arrow: 'shape', circle: 'shape' };
+const kind = () => !T.tool ? null : KIND[T.tool] || T.tool;
 export const mm = () => T.size[kind()];
 export const color = () => T.color[section()];
 let changed = () => {};
@@ -51,7 +51,7 @@ function size() {
   const [a, z] = RANGE[k], v = T.size[k];
   $('sizeIn').value = Math.log(v / a) / Math.log(z / a) * 100;
   $('sizeOut').textContent = v.toLocaleString('ca', { maximumFractionDigits: 2 }) + ' mm';
-  const d = Math.min(42, Math.max(2, v * 2.1)), i = $('sizeDot').firstElementChild; i.style.width = i.style.height = d + 'px'; i.style.color = color(); $('colors').lastElementChild?.style.setProperty('--d', Math.max(5, Math.min(18, v * 2.1)) + 'px');
+  const d = Math.min(42, Math.max(2, v * 2.1)), i = $('sizeDot').firstElementChild; i.style.width = i.style.height = d + 'px'; i.style.color = k === 'eraser' ? '#7d8480' : color(); $('colors').lastElementChild?.style.setProperty('--d', Math.max(5, Math.min(18, v * 2.1)) + 'px');
 }
 export function refresh() {
   $('swap').hidden = !T.tool; $('swap').setAttribute('aria-pressed', T.tool === 'eraser');
