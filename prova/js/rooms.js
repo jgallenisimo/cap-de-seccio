@@ -4,6 +4,7 @@ import { $, S, el } from './ui.js';
 import { lib, syncNames } from './library.js';
 import { local } from './config.js';
 import { secName } from './sections.js';
+import { archived, checkLeads, syncArch, tellHome } from './archive.js';
 
 let list = [], ready = false, every = false, stop = null, go = {};
 export const prodOf = (r) => r.prod || r.code;
@@ -18,7 +19,7 @@ const live = (l) => { const n = l.reduce((a, r) => a + (r.n || 0), 0); return l.
 function prods() {
   const m = new Map(lib.prods.filter((p) => p.shared).map((p) => [p.id, { ...p, own: true, list: [] }]));
   for (const r of list) { const id = prodOf(r), p = m.get(id) || { id, name: roomName(r), sec: r.sec, by: r.by, list: [] }; p.gc ||= r.gc; p.list.push(r); m.set(id, p); }
-  return [...m.values()];
+  return [...m.values()].filter((p) => p.own ? !archived(lib.prods.find((x) => x.id === p.id)) : !p.list.some((r) => r.arch?.on));
 }
 // Partitures d'una producció que encara no són en aquest dispositiu.
 export const missing = (id) => list.filter((r) => prodOf(r) === id && !mineOf(r.code)).sort((a, b) => (a.t || 0) - (b.t || 0));
@@ -27,8 +28,8 @@ const off = () => !S.tr || S.tr.reach === false;
 export const looking = () => !!S.tr?.rooms && !ready && !off();
 
 export function renderRooms() {
-  const all = prods(), shown = all.filter((p) => every || p.gc || !p.sec || p.sec === S.sec), rest = all.length - shown.length;
-  $('roomBox').hidden = !!lib.filter; $('prodInvite').hidden = !lib.prods.find((p) => p.id === lib.filter)?.lead || !(S.tr?.groups || window.CapAndroid);
+  tellHome(); const all = prods(), shown = all.filter((p) => every || p.gc || !p.sec || p.sec === S.sec), rest = all.length - shown.length;
+  $('roomBox').hidden = !!lib.filter; $('prodInvite').hidden = !lib.prods.find((p) => p.id === lib.filter && !archived(p))?.lead || !(S.tr?.groups || window.CapAndroid);
   $('roomsTitle').textContent = S.sec ? 'Produccions de ' + (every ? 'totes les seccions' : secName(S.sec)) : 'Produccions';
   $('secFirst').hidden = !!S.sec; $('rooms').hidden = !S.sec;
   const seen = JSON.stringify([all, every, S.sec, lib.scores.map((s) => [s.code, s.prod]), ready, off(), lib.filter]); if (seen === renderRooms.seen) return; renderRooms.seen = seen;
@@ -45,7 +46,7 @@ export function renderRooms() {
 export function watchRooms(again) {
   if (again && stop) { stop(); stop = null; list = []; ready = false; }
   const want = !!S.tr?.rooms && !S.concert && (!S.ses || $('joinDlg').open);
-  if (want && !stop) stop = S.tr.rooms((l) => { list = l.filter((r) => !r.closed || mineOf(r.code)).sort((a, b) => !!b.lead - !!a.lead || (b.n || 0) - (a.n || 0) || (b.t || 0) - (a.t || 0)); ready = true; syncNames(list); renderRooms(); });
+  if (want && !stop) stop = S.tr.rooms((l) => { list = l.filter((r) => !r.closed || mineOf(r.code)).sort((a, b) => !!b.lead - !!a.lead || (b.n || 0) - (a.n || 0) || (b.t || 0) - (a.t || 0)); ready = true; syncNames(list); syncArch(l); if (l.length || S.codes?.length) checkLeads(l); renderRooms(); });
   if (!want && stop) { stop(); stop = null; }
   renderRooms();
 }

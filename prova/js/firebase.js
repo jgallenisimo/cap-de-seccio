@@ -3,9 +3,10 @@ import { groupOf } from './invite.js';
 import { newer, norm } from './merge.js';
 import { initializeApp } from '../vendor/firebase-app.js';
 import { initializeAuth, indexedDBLocalPersistence, signInAnonymously, connectAuthEmulator } from '../vendor/firebase-auth.js';
-import { getFirestore, connectFirestoreEmulator, doc, collection, getDoc, getDocsFromServer, getDocFromServer, setDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, enableNetwork, disableNetwork, Bytes } from '../vendor/firebase-firestore.js';
+import { getFirestore, connectFirestoreEmulator, doc, collection, getDoc, getDocsFromServer, getDocFromServer, setDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, query, limit as first, enableNetwork, disableNetwork, Bytes } from '../vendor/firebase-firestore.js';
 
-const LISTED = ['name', 'title', 'sec', 'by', 't', 'closed', 'prod'];
+const LISTED = ['name', 'title', 'sec', 'by', 't', 'closed', 'prod', 'arch'];
+const listed = (d) => Object.fromEntries(LISTED.filter((k) => k !== 'arch' || d.arch).map((k) => [k, d[k] ?? null]));
 const PART = 900_000, MAX = 25e6;
 const BEAT = 5 * 60_000; // presència dels músics: poques escriptures per no gastar la quota gratuïta
 // El batec del cap: cada PACE, si hi ha algú més, i només quan tot el que ha fet ja és al servidor. Qui el rep sap que ho té tot; si en passen LATE sense cap, és que no està sincronitzat amb el cap.
@@ -23,7 +24,7 @@ export class FirebaseTransport {
     t.auth = initializeAuth(app, { persistence: indexedDBLocalPersistence });
     t.fs = getFirestore(app);
     if (emulator) { connectAuthEmulator(t.auth, `http://127.0.0.1:${emulator.auth}`, { disableWarnings: true }); connectFirestoreEmulator(t.fs, '127.0.0.1', emulator.firestore); }
-    t.flying = new Map(); t.groups = new Map(); // assaig → grup
+    t.flying = new Map(); t.groups = new Map(); t.gcs = new Map(); // assaig → grup, i invitació amb què s'ha trobat
     await t.auth.authStateReady();
     await t.sign(); t.me = t.uid;
     return t;
@@ -33,7 +34,28 @@ export class FirebaseTransport {
   anns(code) { return collection(this.fs, 'sessions', code, 'anns'); }
 
   ping() { return getDocFromServer(this.at('00000')); }
-  async getSession(code) { const s = await getDocFromServer(this.at(code)); if (!s.exists()) return null; this.groups.set(code, s.data().group); return s.data(); }
+  async getSession(code) {
+    let s; try { s = await getDocFromServer(this.at(code)); } catch (e) { if (e.code !== 'permission-denied' || !await this.admit(code)) throw e; s = await getDocFromServer(this.at(code)); }
+    if (!s.exists()) return null; this.groups.set(code, s.data().group); return s.data();
+  }
+  // Una producció recuperada amb una altra plantilla demana la invitació nova: s'ensenya la que es té. Diu si val.
+  async admit(code) {
+    for (const gc of new Set([this.gcs.get(code), ...(this.codes || [])])) if (gc) try { await setDoc(this.at(code, 'members', this.uid), { gc }); return true; } catch (e) { if (e.code !== 'permission-denied') throw e; }
+    return false;
+  }
+  // Escolta; si no la deixen passar, ensenya la invitació i ho torna a provar una vegada.
+  hear(code, sub, err) {
+    let stop, off = false, n = 0;
+    const go = () => { stop = sub(async (e) => { if (e.code === 'permission-denied' && !n++ && await this.admit(code).catch(() => false)) { if (!off) go(); } else if (!off) err(e); }, n); }; go();
+    return () => { off = true; stop(); };
+  }
+  // Recuperar amb un altre cap o una altra plantilla: clau i invitació noves, tot alhora. La partitura, les indicacions i els identificadors no es toquen.
+  async rekey(code, { pin, group, patch }) {
+    const now = (await getDocFromServer(this.at(code))).data(), b = writeBatch(this.fs), row = (g) => doc(this.fs, 'groups', g, 'rooms', code);
+    b.update(this.at(code, 'private', 'key'), { pin }); b.set(this.at(code, 'leaders', this.uid), { pin }); b.update(this.at(code), { ...patch, group });
+    if (now.pdf) b.set(row(group), listed({ ...now, ...patch })); if (now.group && now.group !== group) b.delete(row(now.group));
+    await b.commit(); this.groups.set(code, group);
+  }
   async createSession(code, info, pin) {
     const b = writeBatch(this.fs);
     b.set(this.at(code), { ...info, owner: this.uid }); this.groups.set(code, info.group);
@@ -50,18 +72,18 @@ export class FirebaseTransport {
     if (!LISTED.some((k) => k in d) && !('pdf' in d)) return updateDoc(this.at(code), d);
     if (!this.groups.has(code)) await this.getSession(code);
     const b = writeBatch(this.fs), g = this.groups.get(code); b.update(this.at(code), d);
-    if (g) { const now = { ...(await getDoc(this.at(code))).data(), ...d }; b.set(doc(this.fs, 'groups', g, 'rooms', code), Object.fromEntries(LISTED.map((k) => [k, now[k] ?? null]))); }
+    if (g) { const now = { ...(await getDoc(this.at(code))).data(), ...d }; b.set(doc(this.fs, 'groups', g, 'rooms', code), listed(now)); }
     return b.commit();
   }
   async listAnns(code) { return (await getDocsFromServer(this.anns(code))).docs.map((x) => unpack(x.data())); }
   // Una llista per a cada invitació que té aquest dispositiu (codes). fn(files, de la memòria?, hi són totes?)
   list(code) { return collection(this.fs, 'groups', groupOf(code), 'rooms'); }
-  rows(q, gc) { return q.docs.map((d) => ({ ...d.data(), code: d.id, gc })); }
+  rows(q, gc) { return q.docs.map((d) => { this.gcs.set(d.id, gc); return { ...d.data(), code: d.id, gc }; }); }
   async look(code) { return this.rows(await getDocsFromServer(this.list(code)), code); }
   rooms(fn) {
     const codes = this.codes || [], got = new Map(); if (!codes.length) { fn([], false, true); return () => {}; }
     const put = (c, rows, cached) => { got.set(c, { rows, cached }); const l = [...got.values()]; fn(l.flatMap((x) => x.rows), l.some((x) => x.cached), l.length === codes.length); };
-    const stops = codes.map((c) => onSnapshot(this.list(c), { includeMetadataChanges: true }, (q) => put(c, this.rows(q, c), q.metadata.fromCache), () => put(c, got.get(c)?.rows || [], false)));
+    const stops = codes.map((c) => onSnapshot(this.asleep?.(c) ? query(this.list(c), first(1)) : this.list(c), { includeMetadataChanges: true }, (q) => put(c, this.rows(q, c), q.metadata.fromCache), () => put(c, got.get(c)?.rows || [], false)));
     return () => stops.forEach((f) => f());
   }
 
@@ -96,9 +118,9 @@ export class FirebaseTransport {
     const now = () => { if (!up && navigator.onLine && document.visibilityState === 'visible') { again(); this.kick(); } }; addEventListener('online', now); document.addEventListener('visibilitychange', now);
     // Les marques i la revisió són dues lectures; el SDK les dona del mateix moment, una darrere l'altra. S'avisa un sol cop, amb totes dues.
     let d, q, soon; const both = () => { soon ??= setTimeout(() => { soon = undefined; if (!d || !q) return; const cached = d.metadata.fromCache || q.metadata.fromCache || d.metadata.hasPendingWrites || q.metadata.hasPendingWrites; on.anns(q.docs.map((x) => unpack(x.data())), cached, d.data()?.rev || 0, d.exists() ? d.data() : null); }); };
-    const u1 = onSnapshot(this.at(code), live, (s) => { d = s; up = !s.metadata.fromCache; on.online?.(up); if (s.exists()) { this.groups.set(code, s.data().group); on.session(s.data(), s.metadata.fromCache); } both(); }, err);
-    const u2 = onSnapshot(this.anns(code), live, (s) => { q = s; both(); }, err);
-    return () => { u1(); u2(); clearInterval(push); clearTimeout(soon); removeEventListener('online', now); document.removeEventListener('visibilitychange', now); };
+    const stop = this.hear(code, (err) => { const u1 = onSnapshot(this.at(code), live, (s) => { d = s; up = !s.metadata.fromCache; on.online?.(up); if (s.exists()) { this.groups.set(code, s.data().group); on.session(s.data(), s.metadata.fromCache); } both(); }, err);
+    const u2 = onSnapshot(this.anns(code), live, (s) => { q = s; both(); }, () => {}); return () => { u1(); u2(); }; }, err);
+    return () => { stop(); clearInterval(push); clearTimeout(soon); removeEventListener('online', now); document.removeEventListener('visibilitychange', now); };
   }
   kick() { return disableNetwork(this.fs).then(() => enableNetwork(this.fs)).catch(() => {}); }
 
@@ -150,13 +172,13 @@ export class FirebaseTransport {
     };
     let heard = false; beat();
     const timer = setInterval(step, 1000), slow = setInterval(tell, BEAT);
-    const stop = onSnapshot(collection(this.fs, 'sessions', code, 'people'), (q) => {
+    const stop = this.hear(code, (err, n) => { soon ||= n > 0; return onSnapshot(collection(this.fs, 'sessions', code, 'people'), (q) => {
       last = q.docs.map((d) => ({ me: d.id === this.uid, id: d.id, tow: !!d.data().tow, name: String(d.data().name || ''), role: d.data().role, t: d.data().t }));
       if (!q.metadata.fromCache) { heard = true; listen(); lead(); }
       // El cap contesta de seguida als músics que entren o que tornen.
       for (const p of last) { if (cap() && !p.me && p.role !== 'cap' && known.get(p.id) !== p.t) soon = true; known.set(p.id, p.t); }
       tell(); step();
-    }, () => {});
+    }, err); }, () => {});
     const bye = () => { deleteDoc(me).catch(() => {}); };
     const back = (e) => { if (e.persisted) soon = true; }, seen = () => { if (document.visibilityState === 'visible') { soon = true; step(); } };
     addEventListener('pagehide', bye); addEventListener('pageshow', back); document.addEventListener('visibilitychange', seen);

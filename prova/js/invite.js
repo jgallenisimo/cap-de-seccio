@@ -17,7 +17,7 @@ const read = async () => { S.codes = (await store.get('codes')) || []; left = (a
 export const loadCodes = () => read().catch((e) => { console.warn('invitacions', e); S.codes = lib.prods.map((p) => p.gc).filter(Boolean); }); // l'app arrenca igualment
 export const hasLeft = (code) => left.includes(code);
 async function keep(change) {
-  await read(); change(); S.codes = S.codes.slice(0, MANY); left = left.slice(0, MANY); // si no es pot llegir, no s'hi escriu al damunt
+  await read(); change(); S.codes = S.codes.filter((c, i) => i < MANY || lib.prods.some((p) => p.gc === c)); left = left.slice(0, MANY); // si no es pot llegir, no s'hi escriu al damunt
   await store.set('codes', S.codes); await store.set('left', left);
   if (S.tr?.groups) { S.tr.codes = S.codes; watchRooms(true); }
 }

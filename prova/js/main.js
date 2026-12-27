@@ -13,6 +13,7 @@ import { initRooms, renderRooms, watchRooms, roomName, prodOf } from './rooms.js
 import { initPedal, openPedal } from './pedal.js';
 import * as Concert from './concert.js';
 import * as Study from './study.js';
+import * as Arch from './archive.js';
 import { keepAwake } from './awake.js';
 import { demoPdf } from './demo.js';
 import { addCode, codeFor, codeOf, dropCode, groupOf, hasLeft, loadCodes, nice, openInvite, prodCode, rand } from './invite.js';
@@ -52,11 +53,11 @@ async function boot() {
   if (local && !window.CapAndroid) sameAddress();
   window.__ready = true; $('rescue').hidden = true; calm(); store.onOther(elsewhere); idleWork();
   online = connect().catch((e) => { console.warn(e); return null; }).then((tr) => {
-    S.tr = tr; if (tr && S.concert) tr.rest = true; if (tr?.groups && config) { const e = window.__firebase?.emulator; store.set('sync', { projectId: config.projectId, apiKey: config.apiKey, store: e ? `http://127.0.0.1:${e.firestore}` : 'https://firestore.googleapis.com', auth: e ? `http://127.0.0.1:${e.auth}/securetoken.googleapis.com` : 'https://securetoken.googleapis.com' }); } // el que li cal a sw.js per enviar if (tr?.groups) { tr.codes = S.codes; tr.groupFor = async (info) => { const p = lib.prods.find((x) => x.id === info.prod); return p ? groupOf(await codeFor(p)) : null; }; }
-    if (tr?.state) tr.state((v, text) => { $('net').textContent = text || (v ? 'A punt, sense internet' : 'Tornant a connectar…'); $('nearBtn').hidden = !tr.near?.direct || tr.near.live || !!tr.cloudUp; nearUi(); if (v) S.publish(); if (!S.ses) renderRooms(); }); else $('net').textContent = tr ? 'Connectat' : 'Sense connexió. Les partitures del dispositiu funcionen igualment.';
-    if (tr?.catchUp) { tr.onCloud = catchUp; if (tr.cloudUp) catchUp(); }
+    S.tr = tr; if (tr && S.concert) tr.rest = true; if (tr) { tr.asleep = Arch.asleep; tr.onOutdated = Arch.outdated; } if (tr?.groups && config) { const e = window.__firebase?.emulator; store.set('sync', { projectId: config.projectId, apiKey: config.apiKey, store: e ? `http://127.0.0.1:${e.firestore}` : 'https://firestore.googleapis.com', auth: e ? `http://127.0.0.1:${e.auth}/securetoken.googleapis.com` : 'https://securetoken.googleapis.com' }); } // el que li cal a sw.js per enviar if (tr?.groups) { tr.codes = S.codes; tr.groupFor = async (info) => { const p = lib.prods.find((x) => x.id === info.prod); return p ? groupOf(await codeFor(p)) : null; }; }
+    if (tr?.state) tr.state((v, text) => { $('net').textContent = text || (v ? 'A punt, sense internet' : 'Tornant a connectar…'); $('nearBtn').hidden = !tr.near?.direct || tr.near.live || !!tr.cloudUp; nearUi(); if (v) { S.publish(); Arch.send(); } if (!S.ses) renderRooms(); }); else $('net').textContent = tr ? 'Connectat' : 'Sense connexió. Les partitures del dispositiu funcionen igualment.';
+    if (tr?.catchUp) { tr.onCloud = () => { catchUp(); Arch.send(); }; if (tr.cloudUp) catchUp(); }
     if (tr && S.ses?.code) { S.ses.attach(tr); status(); }
-    renderRooms.seen = ''; watchRooms(); if (tr) S.publish();
+    renderRooms.seen = ''; watchRooms(); if (tr) { S.publish(); Arch.send(); }
     return tr;
   });
   const slow = setTimeout(() => $('net').textContent = 'La connexió triga. Mentrestant pots obrir les partitures del dispositiu.', 10000); online.then(() => clearTimeout(slow));
@@ -109,7 +110,9 @@ async function joinProd(code) {
   if (!rows) { await addCode(code); return toast('Ara no hi ha internet. La producció sortirà aquí quan n\'hi hagi.'); }
   const r = rows.find((x) => !x.closed); if (!r) return toast('Amb aquest codi encara no hi ha cap partitura. Comprova que sigui el bo. Quan el cap n\'hi posi una, sortirà aquí sola.');
   if (!S.sec && r.sec) setMySec(r.sec);
-  const p = await keepProd({ id: prodOf(r), name: roomName(r), sec: r.sec, by: r.by, gc: code });
+  const had = lib.prods.find((x) => x.id === prodOf(r))?.gc, p = await keepProd({ id: prodOf(r), name: roomName(r), sec: r.sec, by: r.by, gc: code });
+  Arch.syncArch(rows); if (had && had !== code) await dropCode(had);
+  if (Arch.archived(p) && !S.ses) toast('Aquesta producció és a l\'Arxiu.');
   if (!S.ses) openProd(p); else if (joining) { $('joinDlg').showModal(); watchRooms(); } // des d'una partitura oberta: ara en surten les de la producció i es tria quina és
 }
 addEventListener('hashchange', () => { if (/^#(p|s)-/i.test(location.hash)) location.reload(); });
@@ -138,7 +141,7 @@ async function start(score, buf, doc, saved) {
   if (score.layer && !score.seeded) ses.addEventListener('shared', function first() { if (!ses.fresh) return; ses.removeEventListener('shared', first); score.seeded = true; R.takeAll(ses); saveScore(); });
   ses.addEventListener('shared', () => { R.paint(); R.chips(); });
   ses.addEventListener('status', () => { status(); later(); }); ses.addEventListener('peers', peers);
-  ses.addEventListener('trouble', (e) => { ses.problem = { quota_exceeded: 'No queda espai per desar més anotacions compartides.', 'resource-exhausted': 'S\'ha arribat al límit diari gratuït. Els canvis queden desats aquí i s\'enviaran més tard.', 'permission-denied': 'Aquest dispositiu ja no té permís de cap de secció. Torna a entrar amb la clau.' }[e.detail?.code] || 'La sincronització s\'ha aturat. Les teves anotacions són desades aquí.'; status(); });
+  ses.addEventListener('trouble', (e) => { if (e.detail?.code === 'permission-denied') { if (ses.leader) Arch.outdated(score.code); else ses.banned = true; } ses.problem = { quota_exceeded: 'No queda espai per desar més anotacions compartides.', 'resource-exhausted': 'S\'ha arribat al límit diari gratuït. Els canvis queden desats aquí i s\'enviaran més tard.', 'permission-denied': 'Aquest dispositiu ja no té permís de cap de secció. Torna a entrar amb la clau.' }[e.detail?.code] || 'La sincronització s\'ha aturat. Les teves anotacions són desades aquí.'; status(); });
   ses.addEventListener('page', (e) => { if (S.tow && !ses.driver && !ses.stale(S.turned)) R.go(ses.toLocal(e.detail.page), true); });
   ses.addEventListener('info', (e) => {
     if (e.detail.sec && ses.info.sec) { score.sec = ses.info.sec; saveScore(); }
@@ -166,7 +169,7 @@ function leave() {
 // El botó «enrere» d'Android tanca el diàleg o torna a la biblioteca, però no tanca l'app. Tocant, el mateix gest pot sortir sol en lliscar des de la vora:
 // el primer només ensenya la barra; per sortir de la partitura en cal un altre.
 try { history.pushState({ app: 1 }, ''); } catch { /* no permès */ }
-addEventListener('popstate', () => { const d = document.querySelector('dialog[open]'); if (S.concert) Concert.bar(true); else if (d) d.close(); else if (S.study) Study.close(); else if (S.ses) { cropping() ? $('cropNo').click() : T.tool ? choose(null) : document.body.classList.contains('quiet') ? R.bar(true) : leave(); } else if (lib.filter) { lib.filter = null; renderLibrary(); } try { history.pushState({ app: 1 }, ''); } catch { /* no permès */ } });
+addEventListener('popstate', () => { const d = document.querySelector('dialog[open]'); if (S.concert) Concert.bar(true); else if (d) d.close(); else if (S.study) Study.close(); else if (Arch.isOpen()) Arch.close(); else if (S.ses) { cropping() ? $('cropNo').click() : T.tool ? choose(null) : document.body.classList.contains('quiet') ? R.bar(true) : leave(); } else if (Arch.archived(prodNow())) Arch.openArchive(); else if (lib.filter) { lib.filter = null; renderLibrary(); } try { history.pushState({ app: 1 }, ''); } catch { /* no permès */ } });
 
 /* ---------- Sessions compartides ---------- */
 // Crear una producció: només el nom, i després el cap hi afegeix les partitures que vol. Cada partitura compartida és una sessió:
@@ -210,7 +213,7 @@ async function publish(s, p, buf) { going.add(s); try { return await share(s, p,
 async function share(s, p, buf) {
   const tr = S.tr, gc = tr.groups && await codeFor(p);
   let code; do code = rand(5); while (await limit(tr.getSession(code), 15000));
-  const info = { v: 1, prod: p.id, name: p.name, title: s.title, sec: p.sec, by: p.by || '', hash: s.hash, pdf: null, pages: s.pages, page: s.page || 1, t: Date.now(), ...(p.closed && { closed: true }), ...(gc && { group: groupOf(gc) }) };
+  const info = { v: 1, prod: p.id, name: p.name, title: s.title, sec: p.sec, by: p.by || '', hash: s.hash, pdf: null, pages: s.pages, page: s.page || 1, t: Date.now(), ...(p.closed && { closed: true }), ...(p.arch && { arch: p.arch }), ...(gc && { group: groupOf(gc) }) };
   await limit(tr.createSession(code, info, p.pin), 20000);
   info.pdf = await limit(tr.putPdf(code, s.hash, new Blob([buf], { type: 'application/pdf' })), 180000);
   await limit(tr.patchSession(code, { pdf: info.pdf }), 20000);
@@ -221,7 +224,7 @@ async function share(s, p, buf) {
 let sending = null, retry;
 S.publish = () => sending ? sending.then(S.publish) : sending = (async () => { // si ja n'hi ha una tanda en marxa, després es miren les que s'hi han afegit
   clearTimeout(retry); if (S.concert) return 0;
-  const todo = () => lib.scores.filter((s) => !s.code && !s.layer && s !== S.score && !going.has(s) && lib.prods.some((p) => p.id === s.prod && p.lead)), first = todo(); if (!first.length) return 0;
+  const todo = () => lib.scores.filter((s) => !s.code && !s.layer && s !== S.score && !going.has(s) && lib.prods.some((p) => p.id === s.prod && p.lead && !p.rot)), first = todo(); if (!first.length) return 0;
   if (offline()) return first.length;
   try { for (let s, n = first.length; (s = todo()[0]) && n-- > 0;) { const buf = await store.get('pdf:' + s.hash); await publish(s, lib.prods.find((p) => p.id === s.prod), buf); if (!S.ses) renderLibrary(); } } catch (e) { console.warn('compartir', e); }
   const left = todo().length; if (left) retry = setTimeout(S.publish, 15000); return left;
@@ -238,10 +241,10 @@ async function enter(raw, { mine, change, askName } = {}) {
   store.set('name', name);
   try {
     await busy('Obrint la partitura…', async (alive) => {
-      const tr = S.tr || await Promise.race([online, nap(12000)]); let info = null, down = !tr || offline();
-      if (tr && !offline()) try { info = await limit(tr.getSession(code), 15000); } catch { down = true; }
+      const tr = S.tr || await Promise.race([online, nap(12000)]); let info = null, shut = false, down = !tr || offline();
+      if (tr && !offline()) try { info = await limit(tr.getSession(code), 15000); } catch (e) { down = true; if (e?.code === 'permission-denied') { shut = true; if (pin && await limit(tr.claim(code, pin), 15000).catch(() => false)) { info = await limit(tr.getSession(code), 15000); down = shut = false; } } }
       if (!info) {
-        if (!saved || (!down && !local && !tr.near)) return toast(down ? 'No hi ha connexió i aquesta partitura no és al dispositiu.' : local ? 'En aquesta wifi no hi ha cap partitura amb aquest codi. L\'aparell del cap ha de tenir l\'app oberta i heu de ser a la mateixa wifi.' : 'No hi ha cap partitura amb aquest codi. Si l\'han compartida amb l\'app d\'Android, s\'hi entra des de l\'app.');
+        if (!saved || (!down && !local && !tr.near)) return toast(shut ? 'Aquesta producció té una invitació nova. Demana-la al cap.' : down ? 'No hi ha connexió i aquesta partitura no és al dispositiu.' : local ? 'En aquesta wifi no hi ha cap partitura amb aquest codi. L\'aparell del cap ha de tenir l\'app oberta i heu de ser a la mateixa wifi.' : 'No hi ha cap partitura amb aquest codi. Si l\'han compartida amb l\'app d\'Android, s\'hi entra des de l\'app.');
         info = saved.info; down = true;
       }
       const my = { ...(saved?.my || { role: 'music' }), name: name || saved?.my?.name || '' }, held = lib.prods.find((p) => p.id === prodOf({ ...info, code })), key = pin || (my.role === 'cap' && (my.pin || info.pin)) || (held?.lead && held.pin);
@@ -274,7 +277,7 @@ async function enter(raw, { mine, change, askName } = {}) {
       if (!alive()) return;
       if (was && was !== score) was.code = null;
       const next = { info, my }; await store.set('info:' + code, next);
-      const gc = codeOf(info.group); if (gc) await addCode(gc);
+      const gc = !(down && lib.prods.some((p) => p.id === prodOf({ ...info, code }) && p.gc)) && codeOf(info.group); if (gc) await addCode(gc);
       const prod = await keepProd({ ...(gc && { gc }), id: prodOf({ ...info, code }), name: roomName(info), sec: info.sec, by: info.by, ...(my.role === 'cap' && { lead: true, pin: my.pin }) }); if (lib.filter) lib.filter = prod.id;
       if (score) {
         if (info.sec) score.sec = info.sec;
@@ -309,9 +312,9 @@ function status() {
   const word = { on: 'CONNECTAT', wait: 'CONNECTANT' }[link] || 'DESCONNECTAT', many = n ? `${n} per enviar` : '';
   const text = s.problem && n ? 'No s\'envia' : s.hold ? 'Esperant el cap' : link === 'off' ? many || (own ? 'Sense connexió' : 'No arriba res del cap') : link === 'alone' ? 'El cap no hi és' : link === 'wait' ? many : said || (n ? 'Enviant…' : S.tow && !s.driver ? 'A remolc' : s.driver && towed ? `Passes la pàgina a ${towed}` : sec);
   put(link, word, bad || text);
-  $('mNet').textContent = (s.problem && n && s.problem) || (s.hold ? 'Aquest servidor encara no té la partitura. S\'hi posarà quan entri el cap; mentrestant tot el que tens continua aquí.' : link !== 'off' ? '' : own ? 'Sense connexió. Pots continuar tocant i anotant: tot s\'enviarà sol quan torni.' : 'Tu tens connexió, però fa estona que no arriba res del dispositiu del cap. Pots continuar tocant i anotant: les seves marques arribaran soles quan torni.');
+  $('mNet').textContent = s.banned ? 'Aquesta producció té una invitació nova i aquest dispositiu no la té. Tot el que ja tens continua aquí i ho pots fer servir; per rebre marques noves, demana-la al cap.' : (s.problem && n && s.problem) || (s.hold ? 'Aquest servidor encara no té la partitura. S\'hi posarà quan entri el cap; mentrestant tot el que tens continua aquí.' : link !== 'off' ? '' : own ? 'Sense connexió. Pots continuar tocant i anotant: tot s\'enviarà sol quan torni.' : 'Tu tens connexió, però fa estona que no arriba res del dispositiu del cap. Pots continuar tocant i anotant: les seves marques arribaran soles quan torni.');
 }
-S.say = say;
+S.say = say; S.onDemoted = () => { mode(false); layersUi(); peers(); status(); say('Ara el cap és un altre'); };
 const who = (p) => p.name || (p.role === 'cap' ? capOf(S.score.sec) : 'Músic').replace(/^./, (c) => c.toUpperCase());
 function peers() {
   const s = S.ses; if (!s) return;
@@ -387,7 +390,7 @@ $('acceptAll').onclick = () => { $('menu').close(); R.acceptAll(); };
 $('mEye').onclick = () => { $('menu').close(); layersUi(); $('eyeDlg').showModal(); };
 $('recover').onclick = () => { const s = S.ses; s.decide(s.refused, null); $('menu').close(); R.paint(); R.chips(); };
 $('menuBtn').onclick = openMenu; $('back').onclick = leave; $('share').onclick = async () => {
-  $('menu').close(); const s = S.score, list = lib.prods.filter((p) => p.lead); if (!list.length) return create(s);
+  $('menu').close(); const s = S.score, list = Arch.active().filter((p) => p.lead); if (!list.length) return create(s);
   const i = await pickOne('A quina producció?', '', [...list.map((p) => p.name), 'Una de nova…']); if (i < 0) return; if (i === list.length) return create(s);
   const n = R.ownMarks().length, m = n ? await pickOne('Les teves anotacions', 'Ja n\'has fet en aquesta partitura.', [n === 1 ? 'Comparteix-la també' : `Comparteix també les ${n}`, 'Deixa-les privades']) : 1; if (m < 0) return;
   s.prod = list[i].id; await saveScore(); shareOne(s, list[i], m === 0);

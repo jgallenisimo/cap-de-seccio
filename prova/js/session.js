@@ -82,7 +82,7 @@ export class Session extends EventTarget {
       error: (e) => this.fire('trouble', e),
       online: (v) => on.online(v),
       hold: (v) => { this.hold = v; this.fire('status'); }, // servidor nou: encara no hi ha arribat el cap amb l'assaig
-    }, () => ({ info: this.info, anns: [...this.all.values()] }), this.leader && this.my.pin);
+    }, () => ({ info: this.info, anns: [...this.all.values()], was: this.my.was }), this.leader && this.my.pin);
     this.tick = setInterval(() => this.outbox.length && this.flush(), 5000);
     this.kick = () => this.flush();
     addEventListener('online', this.kick);
@@ -207,7 +207,7 @@ export class Session extends EventTarget {
   }
   // El que el cap esborra o canvia desapareix també de les còpies incorporades, encara que el músic les hagi mogut. Si torna tal com era, tornen; les que el músic ha esborrat pel seu compte, no.
   followCap() {
-    if (!this.code || this.leader || !this.read) return;
+    if (!this.code || !this.read) return; if (this.leader) return this.ownLead();
     let n = 0;
     for (const a of [...this.personal.values()]) {
       if (!a.src || !this.dec[a.src]) continue; const cur = this.all.get(a.src); // sense src, és del músic i no es toca mai
@@ -216,6 +216,22 @@ export class Session extends EventTarget {
     for (const a of this.shared.values()) if (this.dec[a.id] && !this.dec[a.id].includes(':') && fate(this.dec, a)) { this.dec[a.id] = verdict(this.dec[a.id], a); n++; } // decisions d'una versió antiga de l'app
     for (const a of this.shared.values()) if (fate(this.dec, a) === 'gone') { this.dec[a.id] = verdict('ok', a); n++; const c = copyOf(a, this.toLocal(a.page)); this.personal.set(c.id, c); }
     if (n) { this.savePersonal(); this.keep(this.decKey, { ...this.dec }); }
+  }
+  // Qui passa a ser el cap ja veu la capa compartida: les còpies que n'havia incorporat com a músic hi serien repetides. Les que havia mogut es queden, com a seves.
+  ownLead() {
+    if (!this.fresh) return; let n = 0;
+    for (const a of [...this.personal.values()]) { const cur = a.src && this.all.get(a.src); if (!cur) continue; n++; if (cur.del || sig({ ...cur, page: this.toLocal(cur.page) }) === sig(a)) this.personal.delete(a.id); else { const { src, ...own } = a; this.personal.set(a.id, own); } }
+    if (n) this.savePersonal();
+  }
+  // Deixa de ser el cap. Tot el que veia ho continua veient: les compartides com a incorporades, i el que no havia pogut enviar, com a anotacions seves.
+  async demote() {
+    const lost = new Map(this.outbox.map((o) => [o.id, o.ann])); this.outbox = []; this.bulk = false; this.failed = false; this.problem = '';
+    for (const [id, a] of lost) { this.all.delete(id); if (a && !a.del) { const { by, re, n, ...own } = a; own.id = 'p' + id.slice(0, 39); own.page = this.toLocal(a.page); this.personal.set(own.id, own); } } // de la versió que val, en mana el servidor
+    this.my.role = 'music'; delete this.my.pin; delete this.my.was; this.fresh = false; this.merge(false);
+    const has = new Set([...this.personal.values()].map((a) => a.src));
+    for (const a of this.shared.values()) if (!has.has(a.id) && fate(this.dec, a) !== 'no') { const c = copyOf(a, this.toLocal(a.page)); this.personal.set(c.id, c); this.dec[a.id] = verdict('ok', a); }
+    await Promise.all([this.savePersonal(), this.keep(this.decKey, { ...this.dec }), this.saveInfo(), store.set('shared:' + this.code, { anns: [...this.all.values()], rev: this.rev }), this.saveOutbox()]);
+    const { tr } = this; if (this.stop) { this.detach(); this.attach(tr); } this.fire('shared', []); this.fire('status');
   }
   savePersonal() { return this.keep(this.ownKey, [...this.personal.values()]); }
   // Si no s'ha pogut llegir el que hi havia desat, no s'hi escriu al damunt.

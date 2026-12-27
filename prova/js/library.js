@@ -8,6 +8,7 @@ import { exportPdf } from './export.js';
 import { renderRooms, prodOf, roomName } from './rooms.js';
 import { renderConcerts } from './concert.js';
 import { renderStudy } from './study.js';
+import { active, archive, archived, noteOf, openArchive } from './archive.js';
 
 export const lib = { scores: [], prods: [], filter: null };
 const save = () => Promise.all([store.set('scores', lib.scores), store.set('prods', lib.prods)]);
@@ -70,14 +71,15 @@ export async function openProd(p) { lib.filter = p.id; await renderLibrary(); $(
 
 export async function renderLibrary() {
   if (lib.filter && !lib.prods.some((p) => p.id === lib.filter)) lib.filter = null;
-  const tab = (id, name) => { const b = el('button', { textContent: name, onclick: () => { lib.filter = id; renderLibrary(); } }); b.setAttribute('aria-pressed', lib.filter === id); return b; };
-  $('prods').replaceChildren(tab(null, 'Totes'), ...lib.prods.map((p) => tab(p.id, p.name)));
-  $('prods').hidden = !lib.prods.length;
+  const prods = active(), tab = (id, name) => { const b = el('button', { textContent: name, onclick: () => { lib.filter = id; renderLibrary(); } }); b.setAttribute('aria-pressed', lib.filter === id); return b; };
+  $('prods').replaceChildren(tab(null, 'Totes'), ...prods.map((p) => tab(p.id, p.name)));
+  const p = prodNow(), old = archived(p); if (old) { const b = tab(p.id, 'Arxiu'); b.onclick = openArchive; $('prods').append(b); }
+  $('prods').hidden = !prods.length && !old;
   $('prods').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  const p = prodNow(); $('prodHead').hidden = !p; $('prodName').textContent = p?.name || ''; $('newOpen').hidden = !!p; $('pdfLab').textContent = p ? 'Afegeix partitures' : 'Afegeix PDF';
-  const got = p && lib.scores.some((s) => s.prod === p.id); $('prodNote').hidden = !p || (got && !p.lead);
-  $('prodNote').textContent = !p ? '' : p.lead ? (got ? 'Compartida amb la secció' + (p.sec ? ' (' + p.sec + ')' : '') + '. Hi pots afegir més partitures quan vulguis.' : 'Ja està creada. Ara afegeix-hi els PDF: la secció els trobarà aquí.') : p.shared ? 'Tria una partitura per començar.' : 'Només és en aquest dispositiu. Afegeix-hi els PDF que vulguis.';
-  const groups = lib.filter ? [[null, lib.scores.filter((s) => s.prod === lib.filter)]] : [...lib.prods.map((p) => [p.name, lib.scores.filter((s) => s.prod === p.id)]), [lib.prods.length ? 'Sense producció' : null, lib.scores.filter((s) => !lib.prods.some((p) => p.id === s.prod))]];
+  $('prodOpts').hidden = old; $('prodBack').hidden = !old; $('pdfLab').hidden = old; $('prodHead').hidden = !p; $('prodName').textContent = p?.name || ''; $('newOpen').hidden = !!p; $('pdfLab').textContent = p ? 'Afegeix partitures' : 'Afegeix PDF';
+  const got = p && lib.scores.some((s) => s.prod === p.id); $('prodNote').hidden = !p || (got && !p.lead && !old);
+  $('prodNote').textContent = !p ? '' : old ? noteOf(p) : p.lead ? (got ? 'Compartida amb la secció' + (p.sec ? ' (' + p.sec + ')' : '') + '. Hi pots afegir més partitures quan vulguis.' : 'Ja està creada. Ara afegeix-hi els PDF: la secció els trobarà aquí.') : p.shared ? 'Tria una partitura per començar.' : 'Només és en aquest dispositiu. Afegeix-hi els PDF que vulguis.';
+  const groups = lib.filter ? [[null, lib.scores.filter((s) => s.prod === lib.filter)]] : [...prods.map((p) => [p.name, lib.scores.filter((s) => s.prod === p.id)]), [prods.length ? 'Sense producció' : null, lib.scores.filter((s) => !lib.prods.some((p) => p.id === s.prod))]];
   const out = [];
   for (const [name, list] of groups) {
     if (!list.length) continue;
@@ -100,6 +102,7 @@ $('prodOpts').onclick = async () => {
     const name = (await ask('Nom de la producció', p.name))?.slice(0, 60); if (!name || (p.lead && !await share(mine(), { name }))) return; p.name = name; await save(); renderLibrary(); }]];
   if (p.lead) opts.push([p.closed ? 'Torna-la a mostrar a la secció' : 'Amaga-la a la secció', async () => { if (!await share(mine(), { closed: !p.closed })) return; p.closed = !p.closed; await save(); toast(p.closed ? 'La secció ja no la veu a la llista. Qui ja hi era hi continua entrant.' : 'La secció la torna a veure a la llista.'); }]);
   if (!p.shared) opts.push(['Comparteix-la amb la secció', () => S.newProd(null, p)]);
+  opts.push(['Arxiva la producció', () => archive(p)]);
   opts.push(['Elimina la producció', async () => {
     if (p.lead && !p.closed && !await share(mine(), { closed: true })) return;
     const i = lib.prods.indexOf(p); lib.prods.splice(i, 1); lib.filter = null; await save(); if (p.gc) await S.dropCode(p.gc); renderLibrary();
@@ -111,7 +114,7 @@ $('prodOpts').onclick = async () => {
 const leads = (s) => s.code && lib.prods.some((p) => p.id === s.prod && p.lead);
 function options(s) {
   $('cardTitle').textContent = s.title;
-  $('cProd').replaceChildren(el('option', { value: '', textContent: 'Sense producció' }), ...lib.prods.map((p) => el('option', { value: p.id, textContent: p.name })), el('option', { value: '+', textContent: 'Producció nova…' }));
+  $('cProd').replaceChildren(el('option', { value: '', textContent: 'Sense producció' }), ...lib.prods.filter((p) => !archived(p) || p.id === s.prod).map((p) => el('option', { value: p.id, textContent: p.name })), el('option', { value: '+', textContent: 'Producció nova…' }));
   $('cProd').value = lib.prods.some((p) => p.id === s.prod) ? s.prod : '';
   $('cProd').onchange = async () => { let v = $('cProd').value || null; $('cardDlg').close(); if (v === '+') return S.newProd(s); s.prod = v; await save(); renderLibrary(); if (lib.prods.some((p) => p.id === v && p.lead)) S.publish(); };
   $('cProd').disabled = !!s.code && lib.prods.some((p) => p.id === s.prod && p.shared); // una partitura compartida ja és de la seva producció

@@ -101,8 +101,8 @@ export class LocalTransport {
     if (ops.length) this.ask('write', { code: r.code, ops, t: r.rev }).catch(() => {});
   }
   async restore(r, m, pin) {
-    const { info, anns } = r.copy();
-    await this.ask('restore', { code: r.code, pin, info, anns, rev: Math.max(r.rev, m.rev + 1, 1) }); if (this.host === this.home) this.serve?.();
+    const { info, anns, was } = r.copy();
+    await this.ask('restore', { code: r.code, pin, ...(was && { was }), info, anns, rev: Math.max(r.rev, m.rev + 1, 1) }); if (this.host === this.home) this.serve?.();
     // el servidor contesta amb un «full» que ja posa tothom al dia
   }
   async pdfThere(r) {
@@ -113,7 +113,7 @@ export class LocalTransport {
   async enter() {
     const r = this.room; if (!r) return;
     if (r.rev === undefined) r.rev = (await store.get('shared:' + r.code))?.rev || 0; // la revisió es desa amb les marques: sempre van juntes
-    if (r === this.room) await this.ask('enter', { code: r.code, me: this.me, pin: this.pins.get(r.code) || '', meta: r.meta || {} }).catch(() => {});
+    if (r === this.room) await this.ask('enter', { code: r.code, me: this.me, pin: this.pins.get(r.code) || '', was: r.copy?.().was || '', meta: r.meta || {} }).catch(() => {});
   }
 
   // --- quins assajos hi ha, i on ---

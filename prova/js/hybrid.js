@@ -4,7 +4,7 @@
 //   - el cap envia a cada camí les que hi falten o hi són antigues, comparant-lo amb la seva còpia. No hi ha cap cua a part que es pugui perdre.
 import * as store from './store.js';
 import { LocalTransport } from './local.js';
-import { newer, norm } from './merge.js';
+import { join, newer, norm } from './merge.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const limit = (p, ms) => Promise.race([p, wait(ms).then(() => { throw { code: 'offline' }; })]);
@@ -25,7 +25,7 @@ export class HybridTransport {
     for (;;) {
       try { this.cloud = await cloud(); break; } catch (e) { console.warn('internet', e); await Promise.race([wait(20000), new Promise((r) => addEventListener('online', r, { once: true }))]); }
     }
-    this.cloud.codes = this.wanted; if (this.me !== this.cloud.me) { this.me = this.near.me = this.cloud.me; store.set('device', this.me); if (this.near.live) this.near.enter(); }
+    this.cloud.codes = this.wanted; this.cloud.asleep = (gc) => this.asleep?.(gc); if (this.me !== this.cloud.me) { this.me = this.near.me = this.cloud.me; store.set('device', this.me); if (this.near.live) this.near.enter(); }
     addEventListener('offline', () => this.setCloud(false)); addEventListener('online', () => this.probe()); document.addEventListener('visibilitychange', () => this.probe()); setInterval(() => this.probe(), 10000); await this.probe();
     this.relist(); if (this.room) this.joinCloud(this.room);
   }
@@ -63,7 +63,7 @@ export class HybridTransport {
   async getSession(code) {
     let asked = false; const ask = async (p) => { const x = await p; asked = true; return x; };
     if (this.near.live) try { const x = await limit(ask(this.near.getSession(code)), 7000); if (x) return x; } catch { /* es mira per internet */ }
-    if (this.cloud && this.cloudUp) try { return await limit(ask(this.cloud.getSession(code)), 10000); } catch (e) { this.setCloud(false); if (!asked) throw e; }
+    if (this.cloud && this.cloudUp) try { return await limit(ask(this.cloud.getSession(code)), 10000); } catch (e) { if (e?.code === 'permission-denied') throw e; this.setCloud(false); if (!asked) throw e; }
     if (!asked) throw { code: 'offline' }; return null;
   }
   paths(near, cloud) { const l = []; if (this.near.live) l.push(near()); if (this.cloud && this.cloudUp) l.push(cloud()); return l.length ? any(l) : Promise.reject({ code: 'offline' }); }
@@ -85,6 +85,13 @@ export class HybridTransport {
     if (this.near.live) l.push(this.near.claim(code, pin).catch(no)); if (this.cloud && this.cloudUp) l.push(limit(this.cloud.claim(code, pin), 10000).then((v) => { if (v) this.claimed.add(code); return v; }));
     const r = (await Promise.allSettled(l)).filter((x) => x.status === 'fulfilled'); if (!r.length) throw { code: 'offline' };
     const ok = r.some((x) => x.value); if (ok) this.pins.set(code, pin); return ok;
+  }
+  // Clau i invitació noves (archive.js): només per internet, que és on es comprova qui mana.
+  async rekey(code, d) { if (!this.cloud || !this.cloudUp) throw { code: 'offline' }; await this.cloud.rekey(code, d); this.pins.set(code, d.pin); this.claimed.add(code); if (this.near.live) this.near.patchSession(code, d.patch).catch(() => {}); }
+  // La clau ja no val? Només és cert si la partitura hi és i el servei la refusa.
+  async revoked(code, pin) {
+    if (!this.cloud || !this.cloudUp) return false; let there = true; try { there = !!await limit(this.cloud.getSession(code), 10000); } catch (e) { if (e?.code !== 'permission-denied') throw e; }
+    if (!there || await limit(this.cloud.claim(code, pin), 10000)) return false; this.pins.delete(code); this.claimed.delete(code); return true;
   }
   // El cap hi posa la data del canvi (ir); la pàgina ja porta la seva (pt).
   patchSession(code, d) {
@@ -155,7 +162,7 @@ export class HybridTransport {
   async repair(code, pin, info, ops, rev, { doc }, ir = 0) {
     const c = this.cloud, ok = (p) => limit(p, 30000), mine = Object.fromEntries(INFO.filter((k) => k in info).map((k) => [k, info[k]]));
     if (!doc) { const { pdf, rev: _, ...x } = info; await ok(c.createSession(code, { ...x, pdf: null, ...(this.groupFor && { group: x.group || await this.groupFor(x) }) }, pin)); this.claimed.add(code); }
-    else if (!this.claimed.has(code)) { if (!(await ok(c.claim(code, pin)))) throw new Error('clau'); this.claimed.add(code); }
+    else if (!this.claimed.has(code)) { if (!(await ok(c.claim(code, pin)))) { this.onOutdated?.(code); throw new Error('clau'); } this.claimed.add(code); }
     if (ops.length) {
       // La revisió va amb l'últim lot: fins aleshores, ningú no pren per bona una còpia a mitges.
       for (let i = 0; i < ops.length; i += 200) await ok(c.write(code, ops.slice(i, i + 200), i + 200 >= ops.length ? rev : 0));
@@ -169,11 +176,14 @@ export class HybridTransport {
     try {
       for (const code of codes) {
         if (!this.cloudUp || !this.cloud || this.room?.code === code) continue; const saved = await store.get('info:' + code), my = saved?.my; if (my?.role !== 'cap' || !my.pin) continue;
-        const c = await store.get('shared:' + code), rev = c?.rev || 0, at = await store.get('cloud:' + code); if (at !== undefined && at !== null && at >= rev && typeof saved.info.pdf === 'object') continue;
-        const doc = await limit(this.cloud.getSession(code), 10000), list = (doc ? await limit(this.cloud.listAnns(code), 20000) : []).map(norm).filter(Boolean), there = new Set(list.map((a) => a.id));
+        const c = await store.get('shared:' + code), rev = c?.rev || 0, at = await store.get('cloud:' + code), out = ((await store.get('outbox:' + code)) || []).filter((o) => o.ann); if (!out.length && at !== undefined && at !== null && at >= rev && typeof saved.info.pdf === 'object') continue;
+        let doc; try { doc = await limit(this.cloud.getSession(code), 10000); } catch (e) { if (e?.code !== 'permission-denied') throw e; this.onOutdated?.(code); continue; } // ara mana un altre: que no aturi les altres
+        const list = (doc ? await limit(this.cloud.listAnns(code), 20000) : []).map(norm).filter(Boolean), there = new Set(list.map((a) => a.id));
         // Una indicació antiga (sense versió) que internet no té, si internet va més al dia, és que s'hi va esborrar.
-        const mine = (c?.anns || []).filter((a) => a.n !== undefined || a.del || there.has(a.id) || !doc || (doc.rev || 0) <= rev);
-        await this.repair(code, my.pin, saved.info, newer(mine, list), Math.max(rev, doc?.rev || 0), { doc }, saved.info.ir || 0);
+        const all = new Map((c?.anns || []).map((a) => [a.id, a])); join(all, out.map((o) => o.ann)); // també les que esperaven a la cua quan es va tancar la partitura
+        const mine = [...all.values()].filter((a) => a.n !== undefined || a.del || there.has(a.id) || !doc || (doc.rev || 0) <= rev);
+        try { await this.repair(code, my.pin, saved.info, newer(mine, list), Math.max(rev, doc?.rev || 0), { doc }, saved.info.ir || 0); } catch (e) { if (e?.message === 'clau') continue; throw e; }
+        if (out.length && this.room?.code !== code) { const key = (o) => [o.id, o.ann?.n, o.ann?.re, o.ann?.del, o.ann?.by].join(), sent = new Set(out.map(key)); await store.set('outbox:' + code, ((await store.get('outbox:' + code)) || []).filter((o) => !sent.has(key(o)))); }
         const now = await limit(this.cloud.getSession(code), 10000); await store.set('cloud:' + code, Math.max(rev, now?.rev || 0)); if (now?.pdf && typeof now.pdf === 'object') { saved.info.pdf = now.pdf; await store.set('info:' + code, saved); }
       }
     } catch (e) { console.warn('posar al dia', e); } finally { this.catching = false; }

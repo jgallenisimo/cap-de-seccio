@@ -7,6 +7,7 @@ import { $, S, el, toast, busy, fail } from './ui.js';
 import { lib, renderLibrary } from './library.js';
 import { paint as paintReader } from './reader.js';
 import { Book } from './pages.js';
+import { archived } from './archive.js';
 import { draw, Q } from './geometry.js';
 import { Session, keys } from './session.js';
 
@@ -42,7 +43,7 @@ async function marked() {
 }
 let turn = 0;
 export async function renderStudy() {
-  const id = ++turn, all = (await marked()).filter((p) => !lib.filter || p.id === lib.filter); if (id !== turn) return;
+  const id = ++turn, all = (await marked()).filter((p) => lib.filter ? p.id === lib.filter : !archived(lib.prods.find((x) => x.id === p.id))); if (id !== turn) return;
   $('stuBox').hidden = !all.length; $('stuHead').hidden = !!lib.filter;
   $('stuRows').replaceChildren(...all.map((p) => el('button', { className: 'room', onclick: () => open(p.id) }, el('span', {}, el('b', { textContent: lib.filter ? 'Estudi' : p.name }), el('small', { textContent: `${many(p.list.reduce((a, [, n]) => a + n, 0), 'passatge', 'passatges')} per treballar` })), el('i', { textContent: 'Obre' }))));
 }
