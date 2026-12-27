@@ -37,6 +37,13 @@ export function pickOne(title, note, options) {
     $('pickDlg').addEventListener('close', () => ok(out), { once: true }); $('pickDlg').showModal();
   });
 }
+// Envia un enllaç amb l'app que es vulgui (correu, missatges…) o, si el dispositiu no ho permet, el copia. Es diu al mateix botó: un avís quedaria tapat pel diàleg obert.
+export async function sendLink(b, title, text, url) {
+  if (window.CapAndroid?.send) return window.CapAndroid.send(title, `${text}\n${url}`); // dins de l'app d'Android, el navegador no té navigator.share
+  if (navigator.share && matchMedia('(pointer:coarse)').matches) try { return await navigator.share({ title, text, url }); } catch (e) { if (e.name === 'AbortError') return; }
+  const was = b.dataset.was ||= b.textContent; clearTimeout(b.back);
+  try { await navigator.clipboard.writeText(url); b.textContent = 'Enllaç copiat: enganxa\'l on vulguis'; b.back = setTimeout(() => { b.textContent = was; }, 5000); } catch { b.textContent = url; }
+}
 export function fail(e, text) {
   console.error(e);
   const why = { PasswordException: 'El PDF està protegit amb contrasenya.', InvalidPDFException: 'Aquest fitxer no és un PDF vàlid.' }[e?.name]
